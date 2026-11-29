@@ -358,6 +358,19 @@ async function syncPolar(userId: string, token: string, startDay: string, endDay
   return { days: 0, workouts: rows.length };
 }
 
+/** True when the user has an active (not ended) wearable consent C2. Throws on a failed read. */
+export async function hasActiveC2(userId: string): Promise<boolean> {
+  const { data, error } = await admin()
+    .from("consents")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("code", "C2")
+    .is("ended_at", null)
+    .limit(1);
+  if (error) throw new Error(`consent read failed: ${error.message}`);
+  return Array.isArray(data) && data.length > 0;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
 
@@ -381,6 +394,13 @@ Deno.serve(async (req) => {
       const { data: { user } } = await client.auth.getUser();
       if (!user) return json({ error: "not signed in" }, 401);
       userId = user.id;
+    }
+
+    // v10 (Step 10 Phase 3): no wearable consent, no fetch. Applies to the
+    // app's own calls and to the nightly job alike. Answered 200 so the job
+    // records it as a deliberate skip, not a failure.
+    if (!(await hasActiveC2(userId))) {
+      return json({ ok: true, vendor, skipped: "no wearable consent (C2)" });
     }
 
     const days = Math.min(Math.max(body.days ?? 7, 1), 180);
