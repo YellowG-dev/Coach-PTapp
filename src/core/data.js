@@ -17,11 +17,11 @@ import { dateKey } from "./dates.js";
 
 /**
  * Everything the dashboard needs, in one round trip.
- * Resolves to { ok, error, me, roster, logs, overrides, programs }.
- * Never throws.
+ * Resolves to { ok, error, me, roster, logs, overrides, programs, wearables,
+ * consents }. Never throws. `opts.client` exists for the tests.
  */
-export async function loadAll(me) {
-  const c = getClient();
+export async function loadAll(me, opts = {}) {
+  const c = opts.client || getClient();
   if (!c || !me) return { ok: false, error: "Not signed in.", roster: [], logs: {}, overrides: {}, programs: [] };
 
   // Wearable history is windowed rather than unbounded: a year of nights is
@@ -31,8 +31,10 @@ export async function loadAll(me) {
   const sinceKey = since.toISOString().slice(0, 10);
 
   try {
-    const [links, profiles, logs, overrides, programs, connections, wDays, wWorkouts] = await Promise.all([
-      c.from("coach_links").select("coach_id, client_id, sharing_enabled"),
+    const [links, profiles, logs, overrides, programs, connections, wDays, wWorkouts, consents] = await Promise.all([
+      // ended_at is the coaching end date (Step 10 Phase 3): the 6-month
+      // deletion clock starts from it.
+      c.from("coach_links").select("coach_id, client_id, sharing_enabled, ended_at"),
       c.from("profiles").select("id, display_name"),
       c.from("day_logs").select("user_id, day, payload, updated_at").order("day", { ascending: false }),
       c.from("day_overrides").select("user_id, day, payload").order("day", { ascending: false }),
@@ -59,6 +61,12 @@ export async function loadAll(me) {
         .select("user_id, vendor, day, sport, source, started_at, duration_minutes, distance_km, hr_avg, hr_max")
         .gte("day", sinceKey)
         .order("started_at", { ascending: false }),
+
+      // Consents (Step 10 Phase 3), same rule: unfiltered, RLS decides.
+      // consents_select is (own rows OR a client linked to you in coach_links)
+      // with NO sharing condition, so a withdrawal stays visible after the
+      // withdrawal itself has switched sharing off.
+      c.from("consents").select("user_id, code, text_version, language, given_at, ended_at, end_reason"),
     ]);
 
     const firstError = links.error || profiles.error || logs.error || overrides.error || programs.error;
@@ -68,6 +76,8 @@ export async function loadAll(me) {
     // point of this page; recovery is an addition to it, so an error here
     // degrades to "no wearable data" and the rest still renders.
     const wearableError = connections.error || wDays.error || wWorkouts.error;
+    // Same for consents: a failed read shows "could not load", never a blank page.
+    const consentError = consents.error ? consents.error.message : null;
 
     const roster = buildRoster(me, links.data || [], profiles.data || [], logs.data || []);
     return {
@@ -82,6 +92,10 @@ export async function loadAll(me) {
         connections: connections.data || [],
         days: groupByUser(wDays.data || []),
         workouts: groupByUser(wWorkouts.data || []),
+      },
+      consents: {
+        error: consentError,
+        byUser: groupByUser(consentError ? [] : consents.data || []),
       },
     };
   } catch (e) {
@@ -148,6 +162,9 @@ function buildRoster(me, links, profiles, logRows) {
         isSelf: false,
         state: paused ? "paused" : named ? "ok" : "unnamed",
         sharing: l.sharing_enabled !== false,
+        // Coaching end date (yyyy-mm-dd) or null. Only a client has one: the
+        // coach's own entry has no link, so nothing to end.
+        endedAt: l.ended_at || null,
         days: dayCount[l.client_id] || 0,
       };
     })
@@ -169,13 +186,35 @@ function shortId(id) {
 /* ----------------------------- Writing (Phase 7) -------------------------- */
 
 /**
+ * Set or clear a client's coaching end date (Step 10 Phase 3). `end` is a
+ * yyyy-mm-dd string, or null to clear. set_coaching_end is SECURITY DEFINER
+ * and refuses anyone who is not this client's coach. Never throws.
+ */
+export async function setCoachingEnd(clientId, end, opts = {}) {
+  if (!clientId) return { ok: false, error: "No client." };
+  if (end != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(end))) {
+    return { ok: false, error: "Pick a date first." };
+  }
+  const c = opts.client || getClient();
+  if (!c) return { ok: false, error: "Not connected." };
+  try {
+    const { error } = await c.rpc("set_coaching_end", { p_client: clientId, p_end: end == null ? null : String(end) });
+    if (error) return { ok: false, error: error.message };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: "Could not reach the server." };
+  }
+}
+
+/**
  * Insert one new program version. Never an UPDATE of the row in force —
  * versions are forward-only and a new version is a new row. The unique index
  * `(assigned_to, effective_from)` is the backstop; `preflight()` in
  * publish.js is what gives the coach a readable answer before it fires.
  *
- * One of two writes this dashboard performs (the other, deleteFutureVersion,
- * removes only a version not yet in force). Everything else here is read-only,
+ * One of three writes this dashboard performs (the others: deleteFutureVersion,
+ * which removes only a version not yet in force, and setCoachingEnd, which sets
+ * the coaching end date on the coach's own link row). Everything else is read-only,
  * and that is deliberate: coach access to a client's *logs* stays read-only
  * by design. A program is the coach's own row, not the client's data.
  */

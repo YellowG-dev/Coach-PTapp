@@ -6,7 +6,8 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { currentUser, onAuthChange, sendMagicLink, signOut, isConfigured } from "./core/supabase.js";
-import { loadAll, insertProgramVersion, deleteFutureVersion, canDeleteVersion } from "./core/data.js";
+import { loadAll, insertProgramVersion, deleteFutureVersion, canDeleteVersion, setCoachingEnd } from "./core/data.js";
+import { consentSummary, deletionDue, fmtDate } from "./core/consent-view.js";
 import { preflight } from "./core/publish.js";
 import { CheckResult } from "./check-result.jsx";
 import { ProgrammeEditor } from "./editor.jsx";
@@ -231,6 +232,8 @@ export default function CoachApp() {
                 overrideRows={(data.overrides || {})[person.id] || []}
                 ownerId={user.id}
                 ctx={ctx ? { ...ctx, draft: draftInfo(person.id) } : null}
+                consentRows={((data.consents || {}).byUser || {})[person.id] || []}
+                consentError={(data.consents || {}).error || null}
                 onPublished={() => setReloadKey((k) => k + 1)}
               />
             </>
@@ -478,15 +481,26 @@ function TabRow({ tab, onSelect }) {
   );
 }
 
-export function PersonPanel({ tab = "overview", person, days, total, adherence, pctByDay, recovery, connections, names, programs, logRows, overrideRows, ownerId, ctx, onPublished }) {
+export function PersonPanel({ tab = "overview", person, days, total, adherence, pctByDay, recovery, connections, names, programs, logRows, overrideRows, ownerId, ctx, consentRows, consentError, onPublished }) {
+  // Consents and the coaching end date (Step 10 Phase 3). On the Overview even
+  // while sharing is paused: withdrawing C1 is exactly what pauses it, and the
+  // coach must still see that it happened.
+  const consentCard =
+    tab === "overview" ? (
+      <ConsentCard key={person.id} person={person} rows={consentRows || []} error={consentError} onSaved={onPublished} />
+    ) : null;
+
   // The three states that must never be confused with one another.
   if (person.state === "paused") {
     return (
-      <Notice tone="pause" title="Sharing is paused">
-        This person has switched sharing off, so their training data is not visible to you right now — including their
-        name. This is <strong>not</strong> the same as having logged nothing: there may well be days behind this. It
-        comes back the moment they switch sharing on again, and nothing is lost meanwhile.
-      </Notice>
+      <>
+        <Notice tone="pause" title="Sharing is paused">
+          This person has switched sharing off, so their training data is not visible to you right now — including their
+          name. This is <strong>not</strong> the same as having logged nothing: there may well be days behind this. It
+          comes back the moment they switch sharing on again, and nothing is lost meanwhile.
+        </Notice>
+        {consentCard && <div className="mt-3">{consentCard}</div>}
+      </>
     );
   }
 
@@ -501,6 +515,7 @@ export function PersonPanel({ tab = "overview", person, days, total, adherence, 
         </div>
       )}
 
+      {consentCard && <div className="mb-3">{consentCard}</div>}
       {tab === "overview" && ctx && <Overview key={person.id} ctx={ctx} />}
 
       {tab === "log" &&
@@ -552,6 +567,103 @@ export function PersonPanel({ tab = "overview", person, days, total, adherence, 
         </>
       )}
     </>
+  );
+}
+
+/**
+ * C1 and C2 as given / outdated / withdrawn / none, and — for a client — the
+ * coaching end date with the deletion date it implies. The coach's own entry
+ * has no coach_links row, so it has no end date to set.
+ */
+function ConsentCard({ person, rows, error, onSaved }) {
+  const saved = person.endedAt || "";
+  const [draft, setDraft] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const summary = consentSummary(rows);
+  const due = deletionDue(saved);
+
+  const save = async (value) => {
+    setBusy(true);
+    setMsg("");
+    const r = await setCoachingEnd(person.id, value);
+    setBusy(false);
+    if (!r.ok) {
+      setMsg(r.error || "Could not save.");
+      return;
+    }
+    setMsg(value ? "Saved." : "Cleared.");
+    if (!value) setDraft("");
+    if (onSaved) onSaved();
+  };
+
+  return (
+    <section
+      data-consent-card=""
+      style={{ background: T.card, borderColor: T.border }}
+      className="rounded-xl border px-4 py-3 min-w-0"
+    >
+      <div className="flex items-center gap-2 flex-wrap">
+        <h3 style={{ fontFamily: FONT_DISPLAY, color: T.textPrimary }} className="text-sm font-bold mr-1">
+          Consents
+        </h3>
+        {error ? (
+          <span style={{ color: T.warn }} className="text-xs">
+            Could not load consents: {error}
+          </span>
+        ) : (
+          <>
+            <Tag tone={summary.C1.tone}>C1 coaching · {summary.C1.text}</Tag>
+            <Tag tone={summary.C2.tone}>C2 wearables · {summary.C2.text}</Tag>
+          </>
+        )}
+      </div>
+
+      {!person.isSelf && (
+        <div className="mt-3 flex items-center gap-2 flex-wrap">
+          <label htmlFor={`end-${person.id}`} style={{ color: T.textSecondary }} className="text-xs">
+            Coaching end date
+          </label>
+          <input
+            id={`end-${person.id}`}
+            type="date"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            disabled={busy}
+            style={{ background: T.bg, color: T.textPrimary, borderColor: T.border, fontFamily: FONT_MONO, colorScheme: "dark" }}
+            className="text-xs px-2 py-1 rounded-lg border"
+          />
+          <button
+            type="button"
+            onClick={() => save(draft)}
+            disabled={busy || !draft || draft === saved}
+            style={{ background: T.accent, color: T.onAccent, opacity: busy || !draft || draft === saved ? 0.5 : 1 }}
+            className="text-xs font-semibold px-3 py-1 rounded-lg"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => save(null)}
+            disabled={busy || !saved}
+            style={{ color: T.textSecondary, borderColor: T.border, opacity: busy || !saved ? 0.5 : 1 }}
+            className="text-xs font-semibold px-3 py-1 rounded-lg border"
+          >
+            Clear
+          </button>
+          {due && (
+            <span style={{ color: T.textSecondary }} className="text-xs">
+              Cloud data deletion due: <strong style={{ color: T.textPrimary }}>{fmtDate(due)}</strong>
+            </span>
+          )}
+          {msg && (
+            <span style={{ color: T.textMuted }} className="text-xs">
+              {msg}
+            </span>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 

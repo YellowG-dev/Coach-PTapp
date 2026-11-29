@@ -279,6 +279,9 @@
   .mt-auto {
     margin-top: auto;
   }
+  .mr-1 {
+    margin-right: var(--spacing);
+  }
   .-mb-px {
     margin-bottom: -1px;
   }
