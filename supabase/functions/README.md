@@ -7,10 +7,11 @@ change here does nothing until it is deployed.
 
 | Function | Deployed version | `verify_jwt` | Copy |
 |---|---|---|---|
-| `wearable-sync` | **9** (13 Nov 2026) | true | verbatim |
-| `wearable-connect` | **2** (13 Nov 2026) | true | verbatim |
+| `wearable-sync` | **12** (27 Dec 2026, code v10) | true | verbatim |
+| `wearable-connect` | **3** (29 Nov 2026) | true | verbatim |
 | `wearable-callback` | 2 | false | verbatim (its `shared.ts` still has the pre-heartrate scope string, which it never reads) |
 | `wearable-cron` | 1 | false | verbatim **except the gate key, redacted** |
+| `client-invite` | **1** (27 Dec 2026) | true | verbatim |
 | `wearable-probe` | 3 | — | not copied; its table is gone, deletion candidate |
 
 - Each function deploys its own `shared.ts` copy. The copies differ only in a
