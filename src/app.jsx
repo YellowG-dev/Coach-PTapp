@@ -5,7 +5,7 @@
 // Versions. Client and tab live in the URL hash (#/<personId>/<tab>).
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { currentUser, onAuthChange, sendMagicLink, signOut, isConfigured } from "./core/supabase.js";
+import { currentUser, onAuthChange, sendMagicLink, verifyCode, signOut, isConfigured } from "./core/supabase.js";
 import { loadAll, insertProgramVersion, deleteFutureVersion, canDeleteVersion, setCoachingEnd } from "./core/data.js";
 import { consentSummary, deletionDue, fmtDate } from "./core/consent-view.js";
 import { preflight } from "./core/publish.js";
@@ -299,18 +299,44 @@ function mergeDays(data, userId) {
 
 /* --------------------------------- screens -------------------------------- */
 
+/** Two steps: email → 6-digit code. Real forms, so Enter works in both. */
 function SignIn() {
   const [email, setEmail] = useState("");
-  const [status, setStatus] = useState(null);
+  const [sentTo, setSentTo] = useState(null); // the address the code went to
+  const [code, setCode] = useState("");
+  const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  const submit = useCallback(async () => {
+  const send = async (e) => {
+    e.preventDefault();
+    if (busy) return;
     setBusy(true);
-    setStatus(null);
-    const r = await sendMagicLink(email);
+    setError(null);
+    const address = email.trim();
+    const r = await sendMagicLink(address);
     setBusy(false);
-    setStatus(r.ok ? { ok: true, text: "Link sent. Open it in this browser." } : { ok: false, text: r.error });
-  }, [email]);
+    if (r.ok) setSentTo(address);
+    else setError(r.error);
+  };
+  const verify = async (e) => {
+    e.preventDefault();
+    if (busy || code.length !== 6) return;
+    setBusy(true);
+    setError(null);
+    // On success the auth listener in CoachApp replaces this screen.
+    const r = await verifyCode(sentTo, code);
+    setBusy(false);
+    if (!r.ok) setError(r.error);
+  };
+  const again = () => {
+    setSentTo(null);
+    setCode("");
+    setError(null);
+  };
+
+  const input = { fontFamily: FONT_BODY, color: T.textPrimary, background: T.bg, borderColor: T.border };
+  const inputClass = "w-full text-base px-3 py-2 rounded-lg border focus:outline-none focus-visible:ring-2";
+  const blocked = busy || Boolean(sentTo && code.length !== 6);
 
   return (
     <Shell>
@@ -324,32 +350,73 @@ function SignIn() {
       {!isConfigured() ? (
         <Problem>This build has no account service configured.</Problem>
       ) : (
-        <div style={{ background: T.card, borderColor: T.border }} className="rounded-2xl border p-4 max-w-sm">
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !busy) submit();
-            }}
-            placeholder="you@example.com"
-            style={{ fontFamily: FONT_BODY, color: T.textPrimary, background: T.bg, borderColor: T.border }}
-            className="w-full text-sm px-3 py-2 rounded-lg border focus:outline-none focus-visible:ring-2"
-          />
+        <form
+          onSubmit={sentTo ? verify : send}
+          noValidate
+          style={{ background: T.card, borderColor: T.border }}
+          className="rounded-2xl border p-4 max-w-sm"
+        >
+          {sentTo ? (
+            <>
+              <label htmlFor="signin-code" style={{ color: T.textSecondary }} className="block text-sm mb-2">
+                Type the 6-digit code sent to {sentTo}.
+              </label>
+              <input
+                id="signin-code"
+                key="code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                style={{ ...input, fontFamily: FONT_MONO }}
+                className={inputClass}
+              />
+            </>
+          ) : (
+            <>
+              <label htmlFor="signin-email" style={{ color: T.textSecondary }} className="block text-sm mb-2">
+                Email
+              </label>
+              <input
+                id="signin-email"
+                key="email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                style={input}
+                className={inputClass}
+              />
+            </>
+          )}
           <button
-            onClick={submit}
-            disabled={busy}
-            style={{ background: T.accent, color: T.onAccent, opacity: busy ? 0.6 : 1 }}
-            className="w-full mt-2 text-sm font-semibold py-2 rounded-lg focus:outline-none focus-visible:ring-2"
+            type="submit"
+            disabled={blocked}
+            style={{ background: T.accent, color: T.onAccent, opacity: blocked ? 0.6 : 1 }}
+            className="w-full mt-3 text-sm font-semibold py-2 rounded-lg focus:outline-none focus-visible:ring-2"
           >
-            {busy ? "Sending…" : "Send sign-in link"}
+            {sentTo ? (busy ? "Signing in…" : "Sign in") : busy ? "Sending…" : "Send code"}
           </button>
-          {status && (
-            <p style={{ color: status.ok ? T.accentAlt : T.warn }} className="text-xs mt-2">
-              {status.text}
+          {error && (
+            <p role="alert" style={{ color: T.warn }} className="text-xs mt-2">
+              {error}
             </p>
           )}
-        </div>
+          {sentTo && (
+            <button
+              type="button"
+              onClick={again}
+              disabled={busy}
+              style={{ color: T.textSecondary }}
+              className="mt-3 text-xs font-semibold underline focus:outline-none focus-visible:ring-2 rounded"
+            >
+              Change the address or get a new code
+            </button>
+          )}
+        </form>
       )}
     </Shell>
   );
