@@ -25,8 +25,8 @@ no app yet when they answer.
   `verify-intake.mjs`). Texts are approved; do not reword. Use
   `visibleSections`, `problems`, `cleanAnswers`, `reviewRows`,
   `INTAKE_VERSION`.
-- **Database: `briefs/data/step10-phase4/intakes-schema.sql`.** John runs it
-  before the merge. Its header states the rules. Table `public.intakes`, one
+- **Database: `briefs/data/step10-phase4/intakes-schema.sql`.** Live since
+  27 Dec 2026. Its header states the rules. Table `public.intakes`, one
   row per client: `client_id, coach_id, opened_at, submitted_at, closed_at,
   close_reason ('programme' | 'withdrawn' | 'coach'), questions_version,
   language, answers`. Read with `select`; the client sees their own row, the
@@ -43,7 +43,7 @@ no app yet when they answer.
   withdrawing C1 closes it too. An intake not yet submitted stays open when a
   programme is published.
 - **Server function `client-invite`** (`supabase/functions/client-invite/`,
-  tested by `test-client-invite.mjs`). Chat deploys it. Called with
+  tested by `test-client-invite.mjs`). Live since 27 Dec 2026. Called with
   `client.functions.invoke("client-invite", { body: { email, name } })`.
   Success: `{ ok, client_id, name, email, intake_url }`. Failure: a non-2xx
   answer with `{ error }` in the body — with supabase-js that body is in
@@ -211,10 +211,10 @@ sent) and of the Coach card, with made-up answers.
 
 ## 6. Order of deployment
 
-1. John runs `intakes-schema.sql` in the **PT app** project.
+1. `intakes-schema.sql` run in the **PT app** project — **done 27 Dec**.
 2. John adds `https://coach.yellowg.fi/intake.html` under Supabase →
    Authentication → URL Configuration → Redirect URLs.
-3. Chat deploys `client-invite`.
+3. `client-invite` deployed — **done 27 Dec** (version 1).
 4. John merges the Coach PR.
 5. Chat and John do one live run with a test address of John's: invite, code,
    consent, send, review, delete. Then the test account is removed.

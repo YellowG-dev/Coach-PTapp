@@ -1,6 +1,7 @@
 -- Step 10 · Phase 4 · schema: client intake (order A, invite first)
 --
--- WRITES (schema). Run once in the SQL Editor of the **PT app** project
+-- WRITES (schema). ALREADY RUN on the **PT app** project, 27 Dec 2026, 18:5x.
+-- Kept as the record. It was meant to run once in the SQL Editor of that project
 -- (qpkdqyazdzhoohowkouy) BEFORE deploying the client-invite function and
 -- BEFORE merging the Phase 4a code.
 --

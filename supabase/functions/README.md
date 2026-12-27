@@ -11,7 +11,7 @@ change here does nothing until it is deployed.
 | `wearable-connect` | **3** (29 Nov 2026) | true | verbatim |
 | `wearable-callback` | 2 | false | verbatim (its `shared.ts` still has the pre-heartrate scope string, which it never reads) |
 | `wearable-cron` | 1 | false | verbatim **except the gate key, redacted** |
-| `client-invite` | **not deployed yet** (Step 10 Phase 4a) | true | written here first |
+| `client-invite` | **1** (27 Dec 2026) | true | verbatim |
 | `wearable-probe` | 3 | — | not copied; its table is gone, deletion candidate |
 
 - Each function deploys its own `shared.ts` copy. The copies differ only in a
