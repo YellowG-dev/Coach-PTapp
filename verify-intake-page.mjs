@@ -116,6 +116,10 @@ await check("no row → no open intake; another person's row is not taken for on
     await sees("Sinulle ei ole avointa alkukartoitusta."); await noForm();
     assert.equal(await page.getByRole("button", { name: "Peruuta suostumus" }).count(), 0);
   }));
+await check("closed by withdrawal → says so, not that a programme is on its way", () =>
+  run({ tables: { intakes: [intake({ closed_at: "2026-12-28T10:00:00Z", close_reason: "withdrawn" })], consents: [] } }, async ({ sees, noForm }) => {
+    await sees("Suostumus on peruutettu ja vastauksesi on poistettu."); await noForm();
+  }));
 await check("closed → its own message, never the form", () =>
   run({ tables: { intakes: [intake({ closed_at: "2026-12-28T10:00:00Z", close_reason: "programme" })], consents: [c1()] } }, async ({ sees, noForm }) => {
     await sees("Kiitos, ohjelmasi on tekeillä tai valmis. Vastauksesi on poistettu."); await noForm();

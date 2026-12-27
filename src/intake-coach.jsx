@@ -6,7 +6,7 @@
 // and never written to storage, the URL or the console.
 
 import React, { useRef, useState } from "react";
-import { inviteClient, openIntake, closeIntake } from "./core/data.js";
+import { inviteClient, openIntake, closeIntake, checkIntakeSeen } from "./core/data.js";
 import { fmtDate } from "./core/consent-view.js";
 import { INTAKE_SECTIONS, reviewRows } from "./core/intake-questions.js";
 import { THEME as T, FONT_DISPLAY, FONT_BODY } from "./config.jsx";
@@ -26,12 +26,21 @@ const isSubmitted = (row) => Boolean(row && row.submitted_at && !row.closed_at);
  * While a submitted intake is open, publishing is blocked until the coach says
  * the answers have been copied. The tick belongs to one submission: if the
  * client sends changed answers, it has to be given again.
+ *
+ * `row` is what this page loaded, which can be old. So `check()` asks the
+ * database once more right before the insert; publishing goes ahead only on
+ * { ok: true }. The coach's own entry has no intake and is not asked about.
  */
 export function useIntakeGate(person, row) {
   const [tickedFor, setTickedFor] = useState(null);
   const pending = isSubmitted(row);
   const ticked = pending && tickedFor === row.submitted_at;
-  return { name: person.name, pending, ticked, blocked: pending && !ticked, tick: (on) => setTickedFor(on ? row.submitted_at : null) };
+  const seenAt = ticked ? row.submitted_at : null;
+  return {
+    name: person.name, pending, ticked, seenAt, blocked: pending && !ticked,
+    tick: (on) => setTickedFor(on ? row.submitted_at : null),
+    check: () => (person.isSelf ? Promise.resolve({ ok: true }) : checkIntakeSeen(person.id, seenAt)),
+  };
 }
 
 export function IntakeWarning({ gate }) {

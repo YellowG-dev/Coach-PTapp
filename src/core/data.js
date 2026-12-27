@@ -234,6 +234,35 @@ export const openIntake = (clientId, opts = {}) => intakeRpc("open_intake", clie
 export const closeIntake = (clientId, opts = {}) => intakeRpc("close_intake", clientId, opts);
 
 /**
+ * Asked immediately before publishing, because publishing deletes a client's
+ * submitted answers and the dashboard may have loaded before they were sent.
+ * `seenAt` is the submitted_at the coach has ticked as copied, or null.
+ * Resolves to { ok: true }, or { ok: false, changed, error } when unseen
+ * answers are waiting (changed) or the question could not be answered.
+ * Reads only the dates, never the answers. Never throws.
+ */
+export async function checkIntakeSeen(clientId, seenAt, opts = {}) {
+  const unknown = {
+    ok: false, changed: false,
+    error: "Could not check whether new intake answers have arrived, and publishing would delete them. Nothing was published. Try again.",
+  };
+  const c = opts.client || getClient();
+  if (!c) return unknown;
+  try {
+    const { data, error } = await c.from("intakes").select("submitted_at, closed_at").eq("client_id", clientId);
+    if (error || !Array.isArray(data)) return unknown;
+    const row = data[0];
+    if (!row || !row.submitted_at || row.closed_at || row.submitted_at === seenAt) return { ok: true };
+    return {
+      ok: false, changed: true,
+      error: "New intake answers have arrived since you opened this page. Nothing was published. Read them on the Overview tab first.",
+    };
+  } catch (e) {
+    return unknown;
+  }
+}
+
+/**
  * Create a new client through the client-invite function (Step 10 Phase 4a).
  * Resolves to { ok, name, email, intake_url, client_id } or { ok: false, error }
  * with the function's own text. Sends no email. Never throws.

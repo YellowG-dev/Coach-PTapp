@@ -96,3 +96,14 @@ None: no file shared with the client repos was changed.
 
 In `step10-phase4a/`: 1 sign-in, 2 consent, 3 form step, 4 sent (all 390 px), 5 Coach card,
 6 invite, 7 publishing warning.
+
+## Added in chat review, 27 Dec 2026
+
+- **Open 1 fixed.** Both Publish buttons ask the database once more right before
+  publishing (`checkIntakeSeen`, dates only). Unseen answers, or a failed read, stop the
+  publish; new answers are loaded and must be ticked. A few milliseconds between that
+  question and the insert remain uncovered.
+- **Open 2 fixed.** An intake closed by withdrawal says so.
+- Sign-in text: the invitation comes from John, not by email, so the page now says "the
+  address given in your invitation".
+- `verify-intake-coach.mjs` now has 18 checks and `verify-intake-page.mjs` 21.

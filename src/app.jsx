@@ -839,6 +839,13 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
   const doPublish = useCallback(async () => {
     if (!result || !result.ok || !result.row || gate.blocked) return;
     setBusy(true);
+    const seen = await gate.check();
+    if (!seen.ok) {
+      setBusy(false);
+      setPublished(seen);
+      if (seen.changed && onPublished) onPublished(); // reload, so the answers show
+      return;
+    }
     const r = await insertProgramVersion(result.row);
     setBusy(false);
     setPublished(r);
@@ -850,7 +857,7 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
       // percentages from the superseded program until a manual refresh.
       if (onPublished) onPublished();
     }
-  }, [result, onPublished, gate.blocked]);
+  }, [result, onPublished, person.id, gate.blocked, gate.seenAt]);
 
   if (!open) {
     return (

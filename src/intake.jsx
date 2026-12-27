@@ -17,7 +17,7 @@ import { THEME as T, FONT_DISPLAY, FONT_BODY } from "./config.jsx";
 const TEXT = {
   fi: {
     title: "Alkukartoitus", loading: "Ladataan…", language: "Kieli",
-    signInIntro: "Kirjaudu sähköpostiosoitteella, johon sait kutsun. Lähetämme sinulle koodin.",
+    signInIntro: "Kirjaudu kutsussa mainitulla sähköpostiosoitteella. Lähetämme siihen koodin.",
     email: "Sähköposti", sendCode: "Lähetä koodi", sending: "Lähetetään…",
     badEmail: "Tarkista sähköpostiosoite.",
     unknown: "Tätä osoitetta ei ole kutsuttu. Tarkista osoite tai kysy Juhalta.",
@@ -43,7 +43,7 @@ const TEXT = {
   },
   en: {
     title: "Intake", loading: "Loading…", language: "Language",
-    signInIntro: "Sign in with the email address you were invited with. We will send you a code.",
+    signInIntro: "Sign in with the email address given in your invitation. We will send a code to it.",
     email: "Email", sendCode: "Send code", sending: "Sending…",
     badEmail: "Check the email address.",
     unknown: "This address has not been invited. Check it, or ask Juha.",
@@ -137,7 +137,7 @@ export default function IntakePage() {
       </>
     );
   else if (!row) screen = <Para>{t.noRow}</Para>;
-  else if (row.closed_at) screen = <Para>{t.closed}</Para>;
+  else if (row.closed_at) screen = <Para>{row.close_reason === "withdrawn" ? t.withdrawn : t.closed}</Para>;
   else if (c1 !== "current") screen = <Consent t={t} lang={lang} onGiven={reload} />;
   else if (row.submitted_at && !editing)
     screen = <Sent t={t} unsent={Boolean(readDraft(userId, row.submitted_at))} onEdit={() => setEditing(true)} />;

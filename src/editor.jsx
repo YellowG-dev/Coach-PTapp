@@ -1101,6 +1101,13 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
   const doPublish = useCallback(async () => {
     if (!result || !result.ok || !result.row || gate.blocked) return;
     setBusy(true);
+    const seen = await gate.check();
+    if (!seen.ok) {
+      setBusy(false);
+      setPublished(seen);
+      if (seen.changed && onPublished) onPublished(); // reload, so the answers show
+      return;
+    }
     const r = await insertProgramVersion(result.row);
     setBusy(false);
     setPublished(r);
@@ -1111,7 +1118,7 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
       setSession(null);
       if (onPublished) onPublished();
     }
-  }, [result, onPublished, gate.blocked]);
+  }, [result, onPublished, person.id, gate.blocked, gate.seenAt]);
 
   if (!open) {
     return (

@@ -33,6 +33,10 @@ const tables = (intakes) => ({
 });
 
 const script = await bundle("src/entry.jsx");
+const until = async (fn) => {
+  for (let i = 0; i < 80; i++) { if (fn()) return; await new Promise((r) => setTimeout(r, 50)); }
+  throw new Error("it never happened");
+};
 const browser = await chromium.launch();
 async function run({ intakes = [], ...server }, fn) {
   const s = { tables: tables(intakes), rpc: {}, ...server };
@@ -171,12 +175,33 @@ for (const [name, prepare] of Object.entries(routes)) {
     if (name === "editor") await shot("7-publish-warning", page.locator('[data-part="publish"]'));
     await page.getByLabel("I have copied what matters").check();
     assert.equal(await publish.isDisabled(), false);
-    // The answers change while the box is ticked: the tick no longer counts.
+    // The answers change while the box is ticked: nothing is published, the
+    // new answers are loaded, and the box has to be ticked for them.
     s.tables.intakes = [submitted(HAS, { submitted_at: "2026-12-27T08:00:00+00:00" })];
-    assert.equal(called("programs").length, 1);
     await publish.click();
-    await page.waitForFunction(() => !document.querySelector('[data-part="intake-warning"] input')?.checked);
-    assert.equal(called("programs").some((c) => c.body), true);
+    await page.getByText("New intake answers have arrived since you opened this page.").first().waitFor();
+    await page.waitForFunction(() => document.querySelector('[data-part="intake-warning"] input')?.checked === false);
+    assert.equal(called("programs").some((c) => c.body), false, "published over unseen answers");
+    assert.equal(await publish.isDisabled(), true);
+    await page.getByLabel("I have copied what matters").check();
+    await publish.click();
+    await until(() => called("programs").some((c) => c.body));
+  }));
+  await check(`${name}: answers that arrive after the page was opened stop publishing`, () => run({ intakes: [row(HAS)] }, async (o) => {
+    const { page, s, called } = o;
+    await prepare(o);
+    s.tables.intakes = [submitted(HAS)];
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await page.getByLabel("I have copied what matters").waitFor();
+    assert.equal(called("programs").some((c) => c.body), false);
+  }));
+  await check(`${name}: if the intake cannot be read, nothing is published`, () => run({ intakes: [row(HAS)] }, async (o) => {
+    const { page, s, called } = o;
+    await prepare(o);
+    s.fail = new Set(["intakes"]);
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await page.getByText("Could not check whether new intake answers have arrived").first().waitFor();
+    assert.equal(called("programs").some((c) => c.body), false);
   }));
   await check(`${name}: unaffected without a submitted intake`, () => run({ intakes: [row(HAS)] }, async (o) => {
     await prepare(o);
@@ -184,6 +209,11 @@ for (const [name, prepare] of Object.entries(routes)) {
     await publish.waitFor();
     assert.equal(await publish.isDisabled(), false);
     assert.equal(await o.page.locator('[data-part="intake-warning"]').count(), 0);
+    await publish.click();
+    await until(() => o.called("programs").some((c) => c.body));
+    // The question before publishing asks for dates only, never the answers.
+    const asked = new URLSearchParams(o.called("intakes")[1].query);
+    assert.equal(asked.get("select"), "submitted_at,closed_at"); assert.equal(asked.get("client_id"), `eq.${HAS}`);
   }));
 }
 
