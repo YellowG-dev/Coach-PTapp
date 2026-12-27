@@ -13,6 +13,7 @@ import {
 import { slotMetaFor } from "./core/program-schema.js";
 import { collectLoggedIds } from "./core/validate-program.js";
 import { CheckResult } from "./check-result.jsx";
+import { useIntakeGate, IntakeWarning } from "./intake-coach.jsx";
 import { THEME as T, FONT_DISPLAY, FONT_MONO } from "./config.jsx";
 
 const tomorrow = () => {
@@ -771,7 +772,7 @@ function Section({ title, children }) {
 }
 
 function PublishPanel({ ed }) {
-  const { draft, apply, when, setWhen, changes, hasBlank, runCheck, result, busy, doPublish, published, notice } = ed;
+  const { draft, apply, when, setWhen, changes, hasBlank, runCheck, result, busy, doPublish, published, notice, gate } = ed;
   let auto = null;
   try { auto = weekFor(when); } catch (e) { /* mid-edit */ }
   return (
@@ -801,6 +802,8 @@ function PublishPanel({ ed }) {
         )}
       </div>
 
+      <IntakeWarning gate={gate} />
+
       <div className="flex flex-col gap-2 mt-2">
         <button
           onClick={runCheck}
@@ -813,8 +816,8 @@ function PublishPanel({ ed }) {
         {result && result.ok && (
           <button
             onClick={doPublish}
-            disabled={busy}
-            style={{ background: T.good, color: T.onAccent }}
+            disabled={busy || gate.blocked}
+            style={{ background: T.good, color: T.onAccent, opacity: gate.blocked ? 0.5 : 1 }}
             className="w-full text-xs font-semibold px-3 py-1.5 rounded-lg focus:outline-none focus-visible:ring-2"
           >
             {busy ? "Publishing…" : "Publish"}
@@ -1012,8 +1015,9 @@ function Workspace({ ed }) {
  * Retired blocks are shown greyed and read-only; history still resolves
  * against them.
  */
-export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublished, defaultOpen, defaultView, defaultSelected }) {
+export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublished, defaultOpen, defaultView, defaultSelected, intake }) {
   const [open, setOpen] = useState(Boolean(defaultOpen));
+  const gate = useIntakeGate(person, intake);
   const [session, setSession] = useState(null); // { draft, baseId, baseName, baseFrom } | { draft:null, reason }
   const [when, setWhen] = useState(tomorrow);
   const [result, setResult] = useState(null);
@@ -1095,8 +1099,15 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
   }, [person, draft, when, programs, logRows, ownerId]);
 
   const doPublish = useCallback(async () => {
-    if (!result || !result.ok || !result.row) return;
+    if (!result || !result.ok || !result.row || gate.blocked) return;
     setBusy(true);
+    const seen = await gate.check();
+    if (!seen.ok) {
+      setBusy(false);
+      setPublished(seen);
+      if (seen.changed && onPublished) onPublished(); // reload, so the answers show
+      return;
+    }
     const r = await insertProgramVersion(result.row);
     setBusy(false);
     setPublished(r);
@@ -1107,7 +1118,7 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
       setSession(null);
       if (onPublished) onPublished();
     }
-  }, [result, onPublished]);
+  }, [result, onPublished, person.id, gate.blocked, gate.seenAt]);
 
   if (!open) {
     return (
@@ -1123,7 +1134,7 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
 
   const ed = {
     draft, tree, cat, when, apply, applyRequired, blanks, setBlanks, pending, setPending, notice, changes, hasBlank,
-    runCheck, result, busy, doPublish, published, takenIds, current, savedAt, person, defaultView, defaultSelected, baseDef,
+    runCheck, result, busy, doPublish, published, takenIds, current, savedAt, person, defaultView, defaultSelected, baseDef, gate,
     setWhen: (v) => { setResult(null); setPublished(null); setWhen(v); },
   };
 

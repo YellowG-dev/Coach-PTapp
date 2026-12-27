@@ -18,7 +18,7 @@ import { dateKey } from "./dates.js";
 /**
  * Everything the dashboard needs, in one round trip.
  * Resolves to { ok, error, me, roster, logs, overrides, programs, wearables,
- * consents }. Never throws. `opts.client` exists for the tests.
+ * consents, intakes }. Never throws. `opts.client` exists for the tests.
  */
 export async function loadAll(me, opts = {}) {
   const c = opts.client || getClient();
@@ -31,7 +31,7 @@ export async function loadAll(me, opts = {}) {
   const sinceKey = since.toISOString().slice(0, 10);
 
   try {
-    const [links, profiles, logs, overrides, programs, connections, wDays, wWorkouts, consents] = await Promise.all([
+    const [links, profiles, logs, overrides, programs, connections, wDays, wWorkouts, consents, intakes] = await Promise.all([
       // ended_at is the coaching end date (Step 10 Phase 3): the 6-month
       // deletion clock starts from it.
       c.from("coach_links").select("coach_id, client_id, sharing_enabled, ended_at"),
@@ -67,6 +67,10 @@ export async function loadAll(me, opts = {}) {
       // with NO sharing condition, so a withdrawal stays visible after the
       // withdrawal itself has switched sharing off.
       c.from("consents").select("user_id, code, text_version, language, given_at, ended_at, end_reason"),
+
+      // Client intakes (Step 10 Phase 4a), same rule: unfiltered, RLS decides.
+      // `answers` is health data: it is shown, and never stored or logged here.
+      c.from("intakes").select("client_id, opened_at, submitted_at, closed_at, close_reason, questions_version, language, answers"),
     ]);
 
     const firstError = links.error || profiles.error || logs.error || overrides.error || programs.error;
@@ -96,6 +100,11 @@ export async function loadAll(me, opts = {}) {
       consents: {
         error: consentError,
         byUser: groupByUser(consentError ? [] : consents.data || []),
+      },
+      // And for intakes: a failed read is an error on the card, nothing more.
+      intakes: {
+        error: intakes.error ? intakes.error.message : null,
+        byClient: Object.fromEntries((intakes.error ? [] : intakes.data || []).map((r) => [r.client_id, r])),
       },
     };
   } catch (e) {
@@ -206,15 +215,87 @@ export async function setCoachingEnd(clientId, end, opts = {}) {
   }
 }
 
+/** One intake call by the coach. Never throws. */
+async function intakeRpc(name, clientId, opts) {
+  const c = opts.client || getClient();
+  if (!c) return { ok: false, error: "Not connected." };
+  try {
+    const { error } = await c.rpc(name, { p_client: clientId });
+    return error ? { ok: false, error: error.message } : { ok: true };
+  } catch (e) {
+    return { ok: false, error: "Could not reach the server." };
+  }
+}
+
+/** Ask an existing client for an intake, or reopen a closed one. */
+export const openIntake = (clientId, opts = {}) => intakeRpc("open_intake", clientId, opts);
+
+/** Delete a client's intake answers without publishing. */
+export const closeIntake = (clientId, opts = {}) => intakeRpc("close_intake", clientId, opts);
+
+/**
+ * Asked immediately before publishing, because publishing deletes a client's
+ * submitted answers and the dashboard may have loaded before they were sent.
+ * `seenAt` is the submitted_at the coach has ticked as copied, or null.
+ * Resolves to { ok: true }, or { ok: false, changed, error } when unseen
+ * answers are waiting (changed) or the question could not be answered.
+ * Reads only the dates, never the answers. Never throws.
+ */
+export async function checkIntakeSeen(clientId, seenAt, opts = {}) {
+  const unknown = {
+    ok: false, changed: false,
+    error: "Could not check whether new intake answers have arrived, and publishing would delete them. Nothing was published. Try again.",
+  };
+  const c = opts.client || getClient();
+  if (!c) return unknown;
+  try {
+    const { data, error } = await c.from("intakes").select("submitted_at, closed_at").eq("client_id", clientId);
+    if (error || !Array.isArray(data)) return unknown;
+    const row = data[0];
+    if (!row || !row.submitted_at || row.closed_at || row.submitted_at === seenAt) return { ok: true };
+    return {
+      ok: false, changed: true,
+      error: "New intake answers have arrived since you opened this page. Nothing was published. Read them on the Overview tab first.",
+    };
+  } catch (e) {
+    return unknown;
+  }
+}
+
+/**
+ * Create a new client through the client-invite function (Step 10 Phase 4a).
+ * Resolves to { ok, name, email, intake_url, client_id } or { ok: false, error }
+ * with the function's own text. Sends no email. Never throws.
+ */
+export async function inviteClient(email, name, opts = {}) {
+  const c = opts.client || getClient();
+  if (!c) return { ok: false, error: "Not connected." };
+  try {
+    const { data, error } = await c.functions.invoke("client-invite", { body: { email, name } });
+    if (!error) return data && data.ok ? data : { ok: false, error: (data && data.error) || "No answer from the server." };
+    // A refusal arrives as a non-2xx answer whose body is in error.context.
+    let text = null;
+    try {
+      text = (await error.context.json()).error;
+    } catch (e) {
+      /* no readable body: the call never got an answer */
+    }
+    return { ok: false, error: text || "No answer from the server. Reload and check the client list before trying again." };
+  } catch (e) {
+    return { ok: false, error: "Could not reach the server." };
+  }
+}
+
 /**
  * Insert one new program version. Never an UPDATE of the row in force —
  * versions are forward-only and a new version is a new row. The unique index
  * `(assigned_to, effective_from)` is the backstop; `preflight()` in
  * publish.js is what gives the coach a readable answer before it fires.
  *
- * One of three writes this dashboard performs (the others: deleteFutureVersion,
- * which removes only a version not yet in force, and setCoachingEnd, which sets
- * the coaching end date on the coach's own link row). Everything else is read-only,
+ * One of the few writes this dashboard performs (the others: deleteFutureVersion,
+ * which removes only a version not yet in force; setCoachingEnd, which sets the
+ * coaching end date on the coach's own link row; openIntake, closeIntake and
+ * inviteClient). Everything else is read-only,
  * and that is deliberate: coach access to a client's *logs* stays read-only
  * by design. A program is the coach's own row, not the client's data.
  */

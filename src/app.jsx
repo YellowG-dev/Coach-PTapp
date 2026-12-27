@@ -10,6 +10,7 @@ import { loadAll, insertProgramVersion, deleteFutureVersion, canDeleteVersion, s
 import { consentSummary, deletionDue, fmtDate } from "./core/consent-view.js";
 import { preflight } from "./core/publish.js";
 import { CheckResult } from "./check-result.jsx";
+import { InvitePanel, IntakeCard, IntakeWarning, useIntakeGate } from "./intake-coach.jsx";
 import { ProgrammeEditor } from "./editor.jsx";
 import { buildAllAdherence, pctLabel } from "./core/adherence.js";
 import { buildNameMap } from "./core/names.js";
@@ -51,6 +52,10 @@ export default function CoachApp() {
   // `user` to a fresh object, which worked only as a side effect of the
   // effect's dependency being compared by identity.
   const [reloadKey, setReloadKey] = useState(0);
+  // Invites made in this visit, client id → { name, email, intake_url }. Kept
+  // in memory only: a client's email address is not written to storage.
+  const [invites, setInvites] = useState({});
+  const [inviting, setInviting] = useState(false);
 
   useEffect(() => {
     let dead = false;
@@ -209,8 +214,18 @@ export default function CoachApp() {
           onSelect={(id) => goto(id, tab)}
           dots={dots}
           email={user.email}
+          onInvite={() => setInviting(true)}
         />
         <main className="flex-1 min-w-0 px-5 py-6 lg:px-8">
+          {inviting && (
+            <InvitePanel
+              onClose={() => setInviting(false)}
+              onInvited={(r) => {
+                setInvites((m) => ({ ...m, [r.client_id]: r }));
+                setReloadKey((k) => k + 1);
+              }}
+            />
+          )}
           {loading && <Muted>Loading training data…</Muted>}
           {person && (
             <>
@@ -234,6 +249,9 @@ export default function CoachApp() {
                 ctx={ctx ? { ...ctx, draft: draftInfo(person.id) } : null}
                 consentRows={((data.consents || {}).byUser || {})[person.id] || []}
                 consentError={(data.consents || {}).error || null}
+                intake={((data.intakes || {}).byClient || {})[person.id] || null}
+                intakeError={(data.intakes || {}).error || null}
+                invite={invites[person.id] || null}
                 onPublished={() => setReloadKey((k) => k + 1)}
               />
             </>
@@ -366,7 +384,7 @@ const DOT = {
 };
 
 /** Column sized to its longest name (128–200 px) at >= 1024 px; below that it is the old top switcher. */
-function Sidebar({ roster, selectedId, onSelect, dots, email }) {
+function Sidebar({ roster, selectedId, onSelect, dots, email, onInvite }) {
   return (
     <aside
       style={{ borderColor: T.border, background: T.bg }}
@@ -406,6 +424,14 @@ function Sidebar({ roster, selectedId, onSelect, dots, email }) {
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={onInvite}
+          style={{ color: T.textSecondary }}
+          className="text-left text-xs font-semibold rounded-lg px-2.5 py-2 lg:block lg:w-full focus:outline-none focus-visible:ring-2"
+        >
+          + Invite a client
+        </button>
       </nav>
       <div className="mt-4 lg:mt-3 flex items-center justify-between gap-3 lg:block lg:px-0.5">
         <p style={{ fontFamily: FONT_MONO, color: T.textMuted }} className="text-[10px]">
@@ -481,7 +507,7 @@ function TabRow({ tab, onSelect }) {
   );
 }
 
-export function PersonPanel({ tab = "overview", person, days, total, adherence, pctByDay, recovery, connections, names, programs, logRows, overrideRows, ownerId, ctx, consentRows, consentError, onPublished }) {
+export function PersonPanel({ tab = "overview", person, days, total, adherence, pctByDay, recovery, connections, names, programs, logRows, overrideRows, ownerId, ctx, consentRows, consentError, intake, intakeError, invite, onPublished }) {
   // Consents and the coaching end date (Step 10 Phase 3). On the Overview even
   // while sharing is paused: withdrawing C1 is exactly what pauses it, and the
   // coach must still see that it happened.
@@ -516,6 +542,11 @@ export function PersonPanel({ tab = "overview", person, days, total, adherence, 
       )}
 
       {consentCard && <div className="mb-3">{consentCard}</div>}
+      {tab === "overview" && !person.isSelf && (
+        <div className="mb-3">
+          <IntakeCard key={person.id} person={person} row={intake || null} error={intakeError} invite={invite} onChanged={onPublished} />
+        </div>
+      )}
       {tab === "overview" && ctx && <Overview key={person.id} ctx={ctx} />}
 
       {tab === "log" &&
@@ -549,6 +580,7 @@ export function PersonPanel({ tab = "overview", person, days, total, adherence, 
           logRows={logRows}
           ownerId={ownerId}
           onPublished={onPublished}
+          intake={intake}
           defaultOpen
         />
       )}
@@ -562,6 +594,7 @@ export function PersonPanel({ tab = "overview", person, days, total, adherence, 
             logRows={logRows}
             ownerId={ownerId}
             onPublished={onPublished}
+            intake={intake}
             defaultOpen={false}
           />
         </>
@@ -767,11 +800,12 @@ function VersionsTable({ person, programs, onDeleted }) {
  * first Phase 6 build came from hooks added to CoachApp below its early
  * returns; keeping this self-contained means it cannot reach them.
  */
-export function Publisher({ person, programs, logRows, ownerId, onPublished, defaultOpen }) {
+export function Publisher({ person, programs, logRows, ownerId, onPublished, defaultOpen, intake }) {
   // `defaultOpen` exists so the open form can be render-tested. Without it the
   // harness could only ever see the collapsed button and would report two
   // passing states that were the same 203 characters twice.
   const [open, setOpen] = useState(Boolean(defaultOpen));
+  const gate = useIntakeGate(person, intake);
   const [text, setText] = useState("");
   const [when, setWhen] = useState(() => {
     const d = new Date();
@@ -803,8 +837,15 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
   }, [person, text, when, programs, logRows, ownerId]);
 
   const doPublish = useCallback(async () => {
-    if (!result || !result.ok || !result.row) return;
+    if (!result || !result.ok || !result.row || gate.blocked) return;
     setBusy(true);
+    const seen = await gate.check();
+    if (!seen.ok) {
+      setBusy(false);
+      setPublished(seen);
+      if (seen.changed && onPublished) onPublished(); // reload, so the answers show
+      return;
+    }
     const r = await insertProgramVersion(result.row);
     setBusy(false);
     setPublished(r);
@@ -816,7 +857,7 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
       // percentages from the superseded program until a manual refresh.
       if (onPublished) onPublished();
     }
-  }, [result, onPublished]);
+  }, [result, onPublished, person.id, gate.blocked, gate.seenAt]);
 
   if (!open) {
     return (
@@ -875,6 +916,8 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
         className="w-full text-[10px] p-2 rounded-lg border focus:outline-none focus-visible:ring-2"
       />
 
+      <IntakeWarning gate={gate} />
+
       <div className="flex gap-2 mt-2">
         <button
           onClick={runCheck}
@@ -887,8 +930,8 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
         {result && result.ok && (
           <button
             onClick={doPublish}
-            disabled={busy}
-            style={{ background: T.good, color: T.onAccent }}
+            disabled={busy || gate.blocked}
+            style={{ background: T.good, color: T.onAccent, opacity: gate.blocked ? 0.5 : 1 }}
             className="text-xs font-semibold px-3 py-1.5 rounded-lg focus:outline-none focus-visible:ring-2"
           >
             {busy ? "Publishing…" : "Publish"}
