@@ -492,6 +492,10 @@ function niceDay(key) {
   return `${DOW[(new Date(y, mo - 1, d).getDay() + 6) % 7]} ${d}.${mo}.`;
 }
 
+// John's warm-ups on the treadmill, bike and stairs run 13 to 18 minutes at the
+// median (Garmin, Jul to Dec 2026).
+const WARM_UP_MAX_MINUTES = 20;
+
 /**
  * Factual lines, only these rules. `ctx.draft` is `{ savedAt }` or absent.
  * Returns [{ id, text }].
@@ -527,13 +531,25 @@ export function needsAttention(ctx) {
     const hasActivity = Array.isArray(ov.activities) && ov.activities.length > 0;
     const planned = (slot) => Boolean(program && info && info.slots[slot]);
     const anyNonStrength = Boolean(program && (program.slots || []).some((sl) => sl !== "strength" && planned(sl)));
+    // The sports today's block in a slot names for itself, or null. Same rule as
+    // matchDay in cardio.js, so Coach never calls unplanned what the client's app
+    // offered for the plan (28 Dec 2026: Juha's run, planned in his Run slot).
+    const listFor = (slot) => {
+      const blk = planned(slot) && blocksFor(program, slot)[info.slots[slot]];
+      const list = blk && blk.cardio && blk.cardio.sports;
+      return Array.isArray(list) ? list : null;
+    };
     const matches = (w) => {
       const nc = nonCardioSlotFor(w.sport);
       if (nc) return planned(nc);
+      if (program && (program.slots || []).some((sl) => (listFor(sl) || []).includes(w.sport))) return true;
+      // A watch records the warm-up before strength as a session of its own.
+      if (planned("strength") && Number(w.duration_minutes) < WARM_UP_MAX_MINUTES) return true;
       const types = (program && Array.isArray(program.cardioTypes) ? program.cardioTypes : []).filter(
         (t) => Array.isArray(t.sports) && t.sports.includes(w.sport)
       );
-      if (types.length) return types.some((t) => t.slot && planned(t.slot));
+      // A block with its own list has already answered above, for its slot.
+      if (types.length) return types.some((t) => t.slot && planned(t.slot) && !listFor(t.slot));
       // No mapping for this sport: unknown must not raise a false alarm.
       return anyNonStrength || hasActivity;
     };

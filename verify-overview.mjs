@@ -203,6 +203,22 @@ for (const p of roster) {
   const skipBare = [{ day: D, payload: { skip: "travel" } }];
   check("workout on a skip day with no extra → flag", flags(ctxOf(mkDef({ [idx]: { run: runKey } }), [wo(D, "running")], skipBare)).length === 1);
 
+  // 28 Dec 2026: a block that names its own sports decides for its slot, as in
+  // matchDay. Juha's Run block lists running, while his cardioTypes send running
+  // to the Cardio slot: his planned run was called unplanned.
+  {
+    const toCardio = [{ id: "run", label: "Run", sports: ["running"], slot: "bike" }, { id: "walk", label: "Walk", sports: ["walking"] }];
+    const listed = (cells, slot, key, sports) => { const d = mkDef(cells, toCardio); d.blocks[slot][key].cardio = { ...(d.blocks[slot][key].cardio || {}), sports }; return d; };
+    const bikeKey = base.slotOptions.bike.find((o) => o.value)?.value;
+    check("planned block lists the sport, cardioTypes point elsewhere → no flag", flags(ctxOf(listed({ [idx]: { run: runKey } }, "run", runKey, ["running"]), [wo(D, "running")])).length === 0);
+    check("listed sport with no slot of its own (a Zone 2 walk) → no flag", flags(ctxOf(listed({ [idx]: { run: runKey } }, "run", runKey, ["walking"]), [wo(D, "walking")])).length === 0);
+    check("the block is not planned that day → flag", flags(ctxOf(listed({ [idx]: { strength: strengthKey } }, "run", runKey, ["running"]), [wo(D, "running")])).length === 1);
+    check("planned slot, but its block's list leaves the sport out → flag", flags(ctxOf(listed({ [idx]: { bike: bikeKey } }, "bike", bikeKey, ["cycling"]), [wo(D, "running")])).length === 1);
+    const short = (min) => ({ ...wo(D, "running", "garmin"), duration_minutes: min });
+    check("15 min warm-up on a strength day → no flag; 20 min and more → flag", flags(ctxOf(mkDef({ [idx]: { strength: strengthKey } }, types), [short(15)])).length === 0 && flags(ctxOf(mkDef({ [idx]: { strength: strengthKey } }, types), [short(20)])).length === 1);
+    check("the same 15 min on a day without strength → flag", flags(ctxOf(mkDef({}, types), [short(15)])).length === 1);
+  }
+
   // Step 9 polish §3: a non-cardio sport (strength, yoga) is matched to its own slot only.
   check("yoga on a day with a planned run and no yoga → flag", flags(ctxOf(mkDef({ [idx]: { run: runKey } }), [wo(D, "yoga")])).length === 1);
   check("yoga on a day with a planned run and no yoga, with cardioTypes → flag", flags(ctxOf(mkDef({ [idx]: { run: runKey } }, types), [wo(D, "yoga")])).length === 1);
