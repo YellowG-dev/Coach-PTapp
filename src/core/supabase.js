@@ -50,8 +50,13 @@ function redirectTarget() {
 }
 
 /**
- * Send a sign-in link. Resolves to { ok, error } — never throws, because a
+ * Email a sign-in code. Resolves to { ok, error } — never throws, because a
  * typo or a dead network must not take the page down.
+ *
+ * Until the Supabase email template is changed the email also carries a link,
+ * and that still works here (detectSessionInUrl). Link and code are ONE
+ * single-use token: a company mail filter that opens links uses up the code
+ * too (seen 27 Dec 2026). That is why the code is the way in.
  */
 export async function sendMagicLink(email) {
   const c = getClient();
@@ -75,6 +80,30 @@ export async function sendMagicLink(email) {
     });
     if (error) return { ok: false, error: error.message };
     return { ok: true };
+  } catch (e) {
+    return { ok: false, error: "Could not reach the server. Check your connection." };
+  }
+}
+
+/**
+ * Sign in with the 6-digit code from the email. Same contract as
+ * sendMagicLink. On success onAuthChange fires; nothing else to do here.
+ */
+export async function verifyCode(email, code) {
+  const c = getClient();
+  if (!c) return { ok: false, error: "This build is not connected to an account service." };
+  const token = String(code || "").replace(/\D/g, "");
+  if (token.length !== 6) return { ok: false, error: "The code is six digits." };
+  try {
+    const { error } = await c.auth.verifyOtp({ email: (email || "").trim(), token, type: "email" });
+    if (!error) return { ok: true };
+    return {
+      ok: false,
+      error:
+        error.code === "otp_expired"
+          ? "That code did not work: mistyped, too old, or already used. Check it, or get a new one."
+          : error.message,
+    };
   } catch (e) {
     return { ok: false, error: "Could not reach the server. Check your connection." };
   }

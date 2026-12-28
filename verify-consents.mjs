@@ -29,7 +29,7 @@ const stub = {
   setup(b) {
     b.onResolve({ filter: /\/supabase\.js$/ }, () => ({ path: "supabase.js", namespace: "stub" }));
     b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({
-      contents: "export const getClient = () => null; export const currentUser = async () => null; export const onAuthChange = () => () => {}; export const sendMagicLink = async () => ({}); export const signOut = async () => {}; export const isConfigured = () => false;",
+      contents: "export const getClient = () => null; export const currentUser = async () => null; export const onAuthChange = () => () => {}; export const sendMagicLink = async () => ({}); export const verifyCode = async () => ({}); export const signOut = async () => {}; export const isConfigured = () => false;",
       loader: "js",
     }));
   },

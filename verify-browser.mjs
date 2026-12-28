@@ -65,7 +65,7 @@ const data = { ok: true, me: ID.joonatan, roster, logs, overrides, programs, wea
 // ---- bundle with stubs
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "coach-browser-"));
 const stubs = {
-  "supabase.js": `export const isConfigured=()=>true;export const currentUser=async()=>({id:${JSON.stringify(ID.joonatan)},email:"coach@example.com"});export const onAuthChange=()=>()=>{};export const sendMagicLink=async()=>({ok:true});export const signOut=async()=>{};export const getClient=()=>null;`,
+  "supabase.js": `export const isConfigured=()=>true;export const currentUser=async()=>({id:${JSON.stringify(ID.joonatan)},email:"coach@example.com"});export const onAuthChange=()=>()=>{};export const sendMagicLink=async()=>({ok:true});export const verifyCode=async()=>({ok:true});export const signOut=async()=>{};export const getClient=()=>null;`,
   "data.js": `export const loadAll=async()=>(${JSON.stringify(data)});export const insertProgramVersion=async()=>({ok:false,error:"stub"});export const deleteFutureVersion=async()=>({ok:false,error:"stub"});export const canDeleteVersion=()=>false;export const setCoachingEnd=async()=>({ok:false,error:"stub"});export const openIntake=async()=>({ok:false,error:"stub"});export const closeIntake=async()=>({ok:false,error:"stub"});export const checkIntakeSeen=async()=>({ok:true});export const inviteClient=async()=>({ok:false,error:"stub"});`,
 };
 const stubPlugin = {
