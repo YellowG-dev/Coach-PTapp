@@ -3,7 +3,7 @@
 // It holds the service role key in its own environment; the key never appears
 // in a scheduled SQL statement.
 
-// REDACTED IN THIS REPO COPY (26 Oct 2026). The deployed function (version 1)
+// REDACTED IN THIS REPO COPY (26 Oct 2026). The deployed function (version 3)
 // has the real key as a string literal on this line; the same key is in the
 // body of the pg_cron job `wearable-nightly-sync`. This repo is public, so the
 // key is not committed. Everything else in this file is the deployed source,
@@ -36,6 +36,15 @@ Deno.serve(async (req) => {
       } catch (e) {
         results.push({ vendor: c.vendor, error: String(e).slice(0, 200) });
       }
+    }
+
+    // Garmin (John only) has its own function and tables. Called last and
+    // guarded, so a Garmin fault can never affect the Oura and Polar syncs.
+    try {
+      const res = await fetch(`${SB}/functions/v1/garmin-sync`, { method: "POST", headers: rest, body: "{}" });
+      results.push({ vendor: "garmin", http: res.status, body: (await res.text()).slice(0, 200) });
+    } catch (e) {
+      results.push({ vendor: "garmin", error: String(e).slice(0, 200) });
     }
 
     return new Response(JSON.stringify({ ok: true, connections: conns.length, results }), {

@@ -9,15 +9,15 @@
 // "manual"), or when Oura detected it, the client accepted it ("confirmed")
 // and it is a real sport: housework, yardwork, stretching and "other" never
 // count, and a walk counts from 30 minutes. Autodetected rows the client has
-// not accepted never count. Polar rows have no source field and are all real
-// sessions. The rule (set by John, 29 Sep 2026) lives in cardio.js, a
+// not accepted never count. Polar and Garmin rows have no source field and are
+// all real sessions. The rule (set by John, 29 Sep 2026) lives in cardio.js, a
 // byte-identical copy of the clients' file — one rule, not two.
 //
 // Second, nothing here invents a number. A missing night is null and renders as
 // a dash; it is never a zero, and never interpolated from its neighbours. A
 // coach reading a 0 h night would draw a conclusion the data does not support.
 
-import { isRealSession } from "./cardio.js";
+import { dedupe, isRealSession } from "./cardio.js";
 export { isRealSession };
 
 /**
@@ -125,7 +125,8 @@ export function buildRecovery(days, workouts, subjectId = null, now = new Date()
       rhr: r.resting_hr != null ? Number(r.resting_hr) : null,
     }));
 
-  const sessions = (workouts || []).filter(isRealSession);
+  // One session recorded by two devices is one session: merge before counting.
+  const sessions = dedupe((workouts || []).filter(isRealSession));
   // `now` sets only the 30-day session cutoff. Callers leave it out; tests pass
   // a fixed date so their checks do not expire (same fix as the clients' A2,
   // Step 10 Phase 1).
