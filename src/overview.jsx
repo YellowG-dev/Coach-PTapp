@@ -198,7 +198,7 @@ function Attention({ ctx }) {
 
 const vendorColour = (v) => {
   const k = String(v || "").toLowerCase();
-  return k === "polar" ? T.accentAlt : k === "oura" ? T.textSecondary : k === "logged" ? T.good : T.textSecondary;
+  return k === "polar" ? T.accentAlt : k === "garmin" ? T.accent : k === "oura" ? T.textSecondary : k === "logged" ? T.good : T.textSecondary;
 };
 
 function Sessions({ ctx }) {
