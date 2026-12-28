@@ -285,6 +285,9 @@ const POLAR_SPORT: Record<string, string> = {
   "9": "nordicWalking",    // 1/1 matched Oura nordicWalking (13 Oct)
   "11": "walking",         // 2/2 matched Oura walking (10–11 Oct); a second walking profile, like 1/27 for running
   "24": "crossCountrySkiing", // 4/4 matched Oura crossCountrySkiing (10–14 Oct); classic vs skate not yet known
+  // Named by John, 28 Dec 2026: Ville's 25 is classic style. The app has one code
+  // for cross-country skiing; the style stays readable in raw.sport.id.
+  "25": "crossCountrySkiing", // 3 Oura copies on 24-25 Dec, all crossCountrySkiing
 };
 // Excluded by John, 29 Sep 2026: Ville's Polar sport ids 16 and 83 are not
 // stored at all (never shown, never counted). Unknown ids not listed here are
