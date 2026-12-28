@@ -845,6 +845,11 @@ function PublishPanel({ ed }) {
 
       <Section title="Heart-rate zones">
         <p style={{ color: T.textMuted }} className="text-[11px] mt-0.5">% of max HR; one table per client. Zone ids are permanent once used.</p>
+        {draft.hrZonesSource === "garmin" && (
+          <p style={{ color: T.textSecondary }} className="text-[11px] mt-1">
+            This client's bpm limits come from Garmin and follow it by themselves. The percentages below are not used; keep the ids Z1 to Z5.
+          </p>
+        )}
         {(draft.hrZones || []).map((z, i) => {
           const upd = (patch) => apply((d) => setHrZones(d, d.hrZones.map((x, j) => (j === i ? { ...x, ...patch } : x))));
           return (

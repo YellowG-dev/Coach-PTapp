@@ -6,7 +6,8 @@ import fs from "fs";
 import { buildAllAdherence, indexByDay } from "./src/core/adherence.js";
 import { buildRecovery } from "./src/core/recovery.js";
 import { buildNameMap } from "./src/core/names.js";
-import { buildPersonCtx, versionFor } from "./src/core/overview.js";
+import { buildPersonCtx, versionFor, computeMetric } from "./src/core/overview.js";
+import { setHrZones } from "./src/core/editor.js";
 import {
   recoveryTrends, trendRowsFor, trackedCards, exercisesWithHistory, loadSeriesFor, consistencySeries, sessionsBySport,
 } from "./src/core/progress.js";
@@ -103,6 +104,28 @@ const juha = ctxFor(roster[0]);
   check("string scales (Henna) are cards too", trackedCards(henna, trendRowsFor(henna)).every((c) => typeof c.title === "string"));
   const ghost = ctxFor(roster[3]);
   check("no programme → no tracked cards, no throw", trackedCards(ghost, trendRowsFor(ghost)).length === 0);
+}
+
+// --- VO2max measured by Garmin (28 Dec 2026)
+{
+  const v = versionFor(juha, TODAY);
+  const def = structuredClone(v.definition);
+  def.hrZonesSource = "garmin";
+  def.tracking.numbers = [
+    { id: "cv-hr-avg", label: "Average HR", unit: "bpm", chart: false },
+    { id: "test-vo2max", label: "VO2max", unit: "mL/kg/min", garmin: "vo2max", targets: [{ value: 44, label: "end June 2027" }] },
+  ];
+  const typed = [{ day: dayKey(6), payload: { done: {}, numbers: { "test-vo2max": 40 } } }, ...juha.logRows.filter((r) => r.day !== dayKey(6))];
+  const ctx = { ...juha, logRows: typed, programRows: [{ ...v, assigned_to: ID.juha, definition: def }], garminVo2: [{ day: dayKey(5), value: 41.8 }, { day: dayKey(1), value: 42.04 }] };
+  const card = trackedCards(ctx, trendRowsFor(ctx)).find((c) => c.id === "test-vo2max");
+  check("Garmin VO2max: typed values first, then Garmin's", card && card.data.map((d) => d.value).slice(-3).join() === "40,41.8,42", card && card.data);
+  check("KPI shows Garmin's latest reading", computeMetric("trk:test-vo2max", ctx).value === "42 mL/kg/min", computeMetric("trk:test-vo2max", ctx));
+  const none = { ...ctx, garminVo2: [] };
+  check("no Garmin rows: the typed values, as before", computeMetric("trk:test-vo2max", none).value === "40 mL/kg/min" && trackedCards(none, trendRowsFor(none)).some((c) => c.id === "test-vo2max" && !c.hideValue));
+  const other = buildPersonCtx({ ...data, wearables: { ...data.wearables, garminVo2: { [ID.juha]: ctx.garminVo2 } } }, roster[1], {});
+  check("one person's Garmin rows never reach another", other.garminVo2.length === 0);
+  const edited = setHrZones(def, def.hrZones || []);
+  check("editing keeps the Garmin settings", edited.hrZonesSource === "garmin" && edited.tracking.numbers[1].garmin === "vo2max" && edited.tracking.numbers[1].targets.length === 1);
 }
 
 // --- getting stronger

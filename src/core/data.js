@@ -31,7 +31,7 @@ export async function loadAll(me, opts = {}) {
   const sinceKey = since.toISOString().slice(0, 10);
 
   try {
-    const [links, profiles, logs, overrides, programs, connections, wDays, wWorkouts, consents, intakes] = await Promise.all([
+    const [links, profiles, logs, overrides, programs, connections, wDays, wWorkouts, consents, intakes, garminVo2] = await Promise.all([
       // ended_at is the coaching end date (Step 10 Phase 3): the 6-month
       // deletion clock starts from it.
       c.from("coach_links").select("coach_id, client_id, sharing_enabled, ended_at"),
@@ -71,6 +71,10 @@ export async function loadAll(me, opts = {}) {
       // Client intakes (Step 10 Phase 4a), same rule: unfiltered, RLS decides.
       // `answers` is health data: it is shown, and never stored or logged here.
       c.from("intakes").select("client_id, opened_at, submitted_at, closed_at, close_reason, questions_version, language, answers"),
+
+      // Garmin's VO2max (28 Dec 2026). Own rows only: this RLS has no coach
+      // branch, because Garmin's personal key opens one person's data.
+      c.from("garmin_vo2max").select("user_id, day, value").order("day"),
     ]);
 
     const firstError = links.error || profiles.error || logs.error || overrides.error || programs.error;
@@ -96,6 +100,8 @@ export async function loadAll(me, opts = {}) {
         connections: connections.data || [],
         days: groupByUser(wDays.data || []),
         workouts: groupByUser(wWorkouts.data || []),
+        // A failed read falls back to the typed values, nothing more.
+        garminVo2: groupByUser(garminVo2.error ? [] : garminVo2.data || []),
       },
       consents: {
         error: consentError,

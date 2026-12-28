@@ -60,7 +60,7 @@ const act = (id, day, type, extra = {}) => ({ activityId: id, activityName: "Esp
 let tables, garmin, calls, consent, mode;
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Helsinki" }).format(new Date());
 const reset = (o = {}) => { calls = []; consent = true; mode = "ok"; const from = o.from ?? m.addDays(today, -2);
-  tables = { garmin_workouts: [], garmin_vo2max: [], wearable_workouts: [{ user_id: "1da21dd7-5f90-423b-ba6c-bf8dc3dd8dee", vendor: "oura", vendor_session_id: "o1", sport: "running" }], garmin_sync_state: [{ user_id: "1da21dd7-5f90-423b-ba6c-bf8dc3dd8dee", sync_from: from, covered_from: o.covered ?? null, last_error: null }] };
+  tables = { garmin_workouts: [], garmin_vo2max: [], garmin_days: [], garmin_zones: [], wearable_workouts: [{ user_id: "1da21dd7-5f90-423b-ba6c-bf8dc3dd8dee", vendor: "oura", vendor_session_id: "o1", sport: "running" }], garmin_sync_state: [{ user_id: "1da21dd7-5f90-423b-ba6c-bf8dc3dd8dee", sync_from: from, covered_from: o.covered ?? null, last_error: null }] };
   garmin = o.garmin ?? [act(1, today, "running"), act(2, today, "strength_training", { summarizedExerciseSets: [{ category: "BENCH_PRESS", sets: 4, reps: 40, maxWeight: 80000 }] }), act(3, m.addDays(today, -40), "running")]; };
 globalThis.fakeClient = () => ({ from(t) {
   let rows = t === "consents" ? (consent ? [{ id: 1, user_id: "1da21dd7-5f90-423b-ba6c-bf8dc3dd8dee", code: "C2", ended_at: null }] : []) : tables[t];
@@ -78,7 +78,10 @@ globalThis.fetch = async (u, init) => { calls.push([u, init?.method ?? "GET"]); 
   if (u.includes("maxmet")) { const [a, b] = url.pathname.split("/").slice(-2); return Response.json([today, m.addDays(today, -40)].filter((d) => d >= a && d <= b).map((d) => ({ generic: { calendarDate: d, vo2MaxPreciseValue: 41.4 }, cycling: null }))); }
   if (u.includes("search/activities")) { const p = url.searchParams; const l = garmin.filter((x) => x.startTimeLocal.slice(0, 10) >= p.get("startDate") && x.startTimeLocal.slice(0, 10) <= p.get("endDate")); return Response.json(l.slice(+p.get("start"), +p.get("start") + +p.get("limit"))); }
   if (u.includes("download")) { if (mode === "429") return new Response("", { status: 429 }); if (mode === "badzip") return new Response("junk"); return new Response(zipSync({ "1.fit": fit })); }
+  if (u.includes("dailysummaries")) { const p = url.searchParams; if (mode === "nodays") return new Response("", { status: 500 }); return Response.json({ data: [[today, 88, 21], [m.addDays(today, -1), 0, 0], [m.addDays(today, -2), null, null]].filter(([d]) => d >= p.get("startDate") && d <= p.get("endDate")).map(([d, hi, lo]) => ({ calendarDate: d, bodyBattery: hi === null ? null : { maxValue: hi, minValue: lo, chargedValue: 60, drainedValue: 55 }, heartRate: { restingValue: 51 } })) }); }
+  if (u.includes("heartRateZones")) return Response.json([{ sport: "RUNNING", zone1Floor: 1, zone2Floor: 2, zone3Floor: 3, zone4Floor: 4, zone5Floor: 5 }, { sport: "DEFAULT", trainingMethod: "LACTATE_THRESHOLD", maxHeartRateUsed: 178, lactateThresholdHeartRateUsed: lthr, zone1Floor: 103, zone2Floor: 127, zone3Floor: 140, zone4Floor: 149, zone5Floor: lthr - 2 }]);
   throw new Error("unexpected " + u); };
+let lthr = 159;
 await import("./t/index.ts");
 const run = async (auth = "Bearer sb_secret_REAL") => { const x = await handler(new Request("http://x", { method: "POST", headers: auth ? { Authorization: auth } : {} })); return { s: x.status, b: await x.json() }; };
 reset(); ok("forged admin token refused, nothing fetched", (await run("Bearer h.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.s")).s === 403 && !calls.length);
@@ -95,6 +98,12 @@ ok("late-evening UTC start keeps Helsinki day", w.day === today);
 ok("run has splits; strength has sets, no distance, no file", w.km_splits.length === 11 && w.file_status === "done" && s2.strength_sets[0].category === "BENCH_PRESS" && s2.distance_km === null && s2.file_status === "not_needed");
 ok("zones: 61 s and a real 0", w.zone1_seconds === 61 && w.zone5_seconds === 0 && w.zone2_seconds === null);
 ok("no location, place or title stored", !/SECRETPLACE|60\.123|position/i.test(JSON.stringify(tables)));
+ok("Body Battery saved; a day without a reading is left out", tables.garmin_days.length === 2 && tables.garmin_days.find((d) => d.day === today).battery_high === 88 && !tables.garmin_days.some((d) => d.battery_high === null), JSON.stringify(tables.garmin_days));
+ok("the general zones are stored, not one sport's", tables.garmin_zones.length === 1 && tables.garmin_zones[0].z2 === 127 && tables.garmin_zones[0].lthr === 159 && tables.garmin_zones[0].from_day === today);
+await run(); ok("unchanged zones add no row", tables.garmin_zones.length === 1);
+tables.garmin_zones[0].from_day = m.addDays(today, -30); lthr = 162; await run();
+ok("changed zones: a new row from today, the old one kept", tables.garmin_zones.length === 2 && tables.garmin_zones[0].z5 === 157 && tables.garmin_zones[1].z5 === 160 && tables.garmin_zones[1].from_day === today, JSON.stringify(tables.garmin_zones)); lthr = 159;
+ok("unreadable zones are refused", m.mapZones([]) === null && m.mapZones(null) === null && m.mapZones([{ zone1Floor: 100, zone2Floor: 90, zone3Floor: 140, zone4Floor: 150, zone5Floor: 160 }]) === null);
 calls = []; x = await run();
 ok("second run: no duplicates, no repeat download", A().length === 2 && W().length === 2 && !calls.some(([u]) => u.includes("download")) && w.km_splits.length === 11 && w.file_status === "done");
 tables.garmin_sync_state[0].sync_from = m.addDays(today, -60); await run();
@@ -104,6 +113,7 @@ reset({ from: m.addDays(today, 1) }); x = await run(); ok("start date tomorrow �
 reset(); consent = false; x = await run(); ok("no consent → no calls, nothing written", x.b.skipped && !calls.length && !A().length);
 reset(); mode = "badkey"; x = await run(); ok("expired key → clear error, key not leaked", x.s === 500 && tables.garmin_sync_state[0].last_error === "garmin token failed (401)" && !JSON.stringify([x, tables]).includes("FAKEKEY"));
 reset(); mode = "429"; x = await run(); ok("rate limit → workouts saved, file retried later", x.s === 200 && W().length === 2 && W()[0].file_status === "pending"); mode = "ok"; await run(); ok("…and done on next run", W()[0].file_status === "done");
+reset(); mode = "nodays"; x = await run(); ok("no Body Battery → sessions still saved, fault reported", x.s === 200 && W().length === 2 && A().length === 2 && /^extras: garmin usersummary-service failed \(500\)/.test(tables.garmin_sync_state[0].last_error) && !!tables.garmin_sync_state[0].last_synced_at, tables.garmin_sync_state[0].last_error); mode = "ok";
 reset(); mode = "badzip"; x = await run(); ok("broken file marked failed, rest saved", x.s === 200 && W()[0].file_status === "failed" && W().length === 2);
 reset({ garmin: Array.from({ length: 250 }, (_, i) => act(i + 1, today, "walking")) }); x = await run(); ok("250 activities → all pages read", W().length === 250);
 ok("only the token call is a POST", calls.every(([u, k]) => (k === "POST") === u.endsWith("/token")));

@@ -14,7 +14,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.45.0";
 import { Decoder, Stream } from "npm:@garmin/fitsdk@21.223.0";
 import { unzipSync } from "npm:fflate@0.8.4";
-import { addDays, analyseRun, isRun, mapActivity, mapVo2max, num, toWearable, windows } from "./map.ts";
+import { addDays, analyseRun, isRun, mapActivity, mapDays, mapVo2max, mapZones, num, toWearable, windows } from "./map.ts";
 
 const OWNER_USER_ID = "1da21dd7-5f90-423b-ba6c-bf8dc3dd8dee";
 const BASE = "https://personal.connectapi.garmin.com";
@@ -159,11 +159,36 @@ Deno.serve(async (req) => {
         .eq("user_id", OWNER_USER_ID).eq("activity_id", activity_id)).error);
     }
 
+    // Body Battery and the heart rate zones. Sessions matter more: a fault here is
+    // reported ("extras: ...") but never undoes or stops what is saved above.
+    let extrasError: string | null = null;
+    try {
+      for (const [a, b] of windows(from, today, WINDOW_DAYS)) {
+        const d = mapDays(OWNER_USER_ID, await garminJson(token, `/usersummary-service/v2/dailysummaries?startDate=${a}&endDate=${b}`))
+          .filter((r) => r.day >= syncFrom);
+        if (d.length) check("day save", (await db.from("garmin_days").upsert(d, { onConflict: "user_id,day" })).error);
+      }
+      const zones = mapZones(await garminJson(token, "/biometric-service/heartRateZones/v2"));
+      if (!zones) throw new Error("zones not readable");
+      const last = await db.from("garmin_zones").select("z1, z2, z3, z4, z5, max_hr, lthr, method")
+        .eq("user_id", OWNER_USER_ID).order("from_day", { ascending: false }).limit(1);
+      check("zones read", last.error);
+      const old = last.data?.[0] as Record<string, unknown> | undefined;
+      // A new row only when something changed, so the table is the zones' history.
+      if (!old || Object.entries(zones).some(([k, v]) => old[k] !== v)) {
+        check("zones save", (await db.from("garmin_zones").upsert(
+          [{ user_id: OWNER_USER_ID, from_day: today, ...zones, fetched_at: new Date().toISOString() }],
+          { onConflict: "user_id,from_day" })).error);
+      }
+    } catch (e) {
+      extrasError = `extras: ${String((e as Error).message)}`.slice(0, 200);
+    }
+
     check("state save", (await db.from("garmin_sync_state").update({
       covered_from: syncFrom, last_synced_at: new Date().toISOString(),
-      last_error: fileError ? `run file: ${fileError}` : null,
+      last_error: fileError ? `run file: ${fileError}` : extrasError,
     }).eq("user_id", OWNER_USER_ID)).error);
-    return json({ ok: true, from, workouts, vo2max_days: vo2, run_files: files, file_error: fileError });
+    return json({ ok: true, from, workouts, vo2max_days: vo2, run_files: files, file_error: fileError, extras_error: extrasError });
   } catch (e) {
     const message = String((e as Error).message ?? e).slice(0, 300);
     await db.from("garmin_sync_state").update({ last_error: message }).eq("user_id", OWNER_USER_ID);
