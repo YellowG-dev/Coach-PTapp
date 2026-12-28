@@ -175,25 +175,62 @@ function points(records: Mesg[], events: Mesg[]): Point[] {
   return out;
 }
 
-export function analyseRun(records: Mesg[], events: Mesg[]) {
+/**
+ * Climbs along the run, ignoring altitude changes smaller than `step` metres.
+ * Each climb is returned with the distance it was gained over.
+ */
+function climbs(pts: Point[], step: number): { from: number; to: number; up: number }[] {
+  const out: { from: number; to: number; up: number }[] = [];
+  let ref: Point | null = null;
+  for (const p of pts) {
+    if (p.alt === null) continue;
+    if (ref === null) { ref = p; continue; }
+    const d = p.alt - ref.alt!;
+    if (Math.abs(d) < step || d === 0) continue;
+    if (d > 0) out.push({ from: ref.d, to: p.d, up: d });
+    ref = p;
+  }
+  return out;
+}
+
+/**
+ * The climbs that agree with Garmin's own total for the run. The watch's altitude
+ * jitters by some decimetres, and adding up every rise counted 190 m on a run
+ * that Garmin gives as 85 m (28 Dec 2026). How much is jitter differs per run, so
+ * the step is the one whose sum comes closest to Garmin's total. Without a total
+ * there is nothing to check against, and no climb is given.
+ */
+function trueClimbs(pts: Point[], total: number | null) {
+  if (total === null || !pts.some((p) => p.alt !== null)) return null;
+  let best: ReturnType<typeof climbs> = [], miss = Infinity;
+  for (let step = 0; step <= 10; step += 0.1) {
+    const c = climbs(pts, step);
+    const off = Math.abs(c.reduce((a, x) => a + x.up, 0) - total);
+    if (off < miss) { miss = off; best = c; }
+  }
+  // Not even close (over 15 % and 10 m): the file's altitude is not usable.
+  return miss > Math.max(10, total * 0.15) ? null : best;
+}
+
+/** `totalAscent`: Garmin's elevation gain for the run in metres, or null. */
+export function analyseRun(records: Mesg[], events: Mesg[], totalAscent: number | null = null) {
   const pts = points(records, events);
   if (pts.length < 10) return { km_splits: null, hr_drift_pct: null };
 
   // Per kilometre. A segment crossing a kilometre mark is divided in proportion.
-  const make = () => ({ m: 0, s: 0, up: 0, hr: [0, 0], cad: [0, 0], pw: [0, 0] });
+  const make = () => ({ m: 0, s: 0, hr: [0, 0], cad: [0, 0], pw: [0, 0] });
   const kms: ReturnType<typeof make>[] = [];
   const base = pts[0].d;
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
     const dt = b.t - a.t, dd = b.d - a.d;
-    const up = a.alt !== null && b.alt !== null ? Math.max(0, b.alt - a.alt) : 0;
     let pos = a.d - base, left = dd;
     do {
       const k = Math.floor(pos / 1000 + 1e-9);
       const step = Math.min(left, (k + 1) * 1000 - pos);
       const share = dd > 0 ? step / dd : 1;
       const km = (kms[k] ??= make());
-      km.m += step; km.s += dt * share; km.up += up * share;
+      km.m += step; km.s += dt * share;
       for (const f of ["hr", "cad", "pw"] as const) {
         if (b[f] !== null) { km[f][0] += b[f]! * dt * share; km[f][1] += dt * share; }
       }
@@ -201,11 +238,18 @@ export function analyseRun(records: Mesg[], events: Mesg[]) {
     } while (left > 1e-6);
   }
   const avg = ([sum, w]: number[]) => (w > 0 ? Math.round(sum / w) : null);
+  // Each climb belongs to the kilometres it was gained over, in proportion.
+  const found = trueClimbs(pts, totalAscent);
+  const ascent = (k: number) => found === null ? null : Math.round(found.reduce((sum, c) => {
+    const from = c.from - base, len = Math.max(c.to - c.from, 1e-6);
+    const part = Math.min(from + len, (k + 1) * 1000) - Math.max(from, k * 1000);
+    return part > 0 ? sum + c.up * (part / len) : sum;
+  }, 0));
   const km_splits = kms.flatMap((k, i) => k && k.m >= 50
     ? [{
       km: i + 1, metres: Math.round(k.m), seconds: Math.round(k.s),
       pace_s_per_km: Math.round((k.s / k.m) * 1000),
-      hr: avg(k.hr), cadence: avg(k.cad), power: avg(k.pw), ascent_m: Math.round(k.up),
+      hr: avg(k.hr), cadence: avg(k.cad), power: avg(k.pw), ascent_m: ascent(i),
     }]
     : []);
 

@@ -37,6 +37,19 @@ ok("11 splits, last one 500 m", r.km_splits.length === 11 && Math.abs(r.km_split
 ok("every split 5:00/km, pause excluded", r.km_splits.every((k) => Math.abs(k.pace_s_per_km - 300) <= 1), JSON.stringify(r.km_splits));
 ok("cadence doubled, HR, power", r.km_splits[0].cadence === 170 && r.km_splits[0].hr === 140 && r.km_splits[9].hr === 154 && r.km_splits[0].power === 250);
 ok("drift = 1-140/154 = 9.1 %", Math.abs(r.hr_drift_pct - 9.1) <= 0.1, r.hr_drift_pct);
+// Climb: 8 km with two 40 m hills, plus the jitter a real watch shows.
+{
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+  const hill = (d) => (d < 1000 ? 0 : d < 2000 ? (d - 1000) * 0.04 : d < 3000 ? 40 - (d - 2000) * 0.04 : d < 5000 ? 0 : d < 6000 ? (d - 5000) * 0.04 : 40);
+  const rec = Array.from({ length: 2401 }, (_, i) => ({ timestamp: at(i), distance: i * 10 / 3, heartRate: 140, enhancedAltitude: Math.round((20 + hill(i * 10 / 3) + rnd() * 0.8) * 5) / 5 }));
+  const up = (total) => m.analyseRun(rec, [], total).km_splits.map((k) => k.ascent_m);
+  let naive = 0; for (let i = 1; i < rec.length; i++) naive += Math.max(0, rec[i].enhancedAltitude - rec[i - 1].enhancedAltitude);
+  const u = up(80);
+  ok("jitter alone would more than double the climb (the fault of 28 Dec)", naive > 160, naive);
+  ok("climb agrees with Garmin's total", Math.abs(u.reduce((a, b) => a + b, 0) - 80) <= 6, JSON.stringify(u));
+  ok("and lands on the right kilometres", Math.abs(u[1] - 40) <= 4 && Math.abs(u[5] - 40) <= 4 && [0, 2, 3, 4, 6, 7].every((k) => u[k] <= 3), JSON.stringify(u));
+  ok("no total, or one the file cannot match → no climb given", up(null).every((x) => x === null) && up(900).every((x) => x === null));
+}
 ok("too few points → nulls", m.analyseRun([], []).km_splits === null);
 
 ok("windows cover every day once", JSON.stringify(m.windows("2026-01-01", "2026-03-05", 30)) === '[["2026-01-01","2026-01-30"],["2026-01-31","2026-03-01"],["2026-03-02","2026-03-05"]]');

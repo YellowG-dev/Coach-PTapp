@@ -14,7 +14,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.45.0";
 import { Decoder, Stream } from "npm:@garmin/fitsdk@21.223.0";
 import { unzipSync } from "npm:fflate@0.8.4";
-import { addDays, analyseRun, isRun, mapActivity, mapVo2max, toWearable, windows } from "./map.ts";
+import { addDays, analyseRun, isRun, mapActivity, mapVo2max, num, toWearable, windows } from "./map.ts";
 
 const OWNER_USER_ID = "1da21dd7-5f90-423b-ba6c-bf8dc3dd8dee";
 const BASE = "https://personal.connectapi.garmin.com";
@@ -67,14 +67,14 @@ async function garminJson(token: string, path: string): Promise<unknown> {
   return text ? JSON.parse(text) : null;
 }
 
-async function readRunFile(token: string, activityId: number) {
+async function readRunFile(token: string, activityId: number, totalAscent: number | null) {
   const res = await garminGet(token, `/download-service/files/activity/${activityId}`,
     "application/zip, application/x-zip-compressed, application/octet-stream");
   const files = unzipSync(new Uint8Array(await res.arrayBuffer()));
   const name = Object.keys(files).find((n) => n.toLowerCase().endsWith(".fit"));
   if (!name) throw new Error("no .fit file in download");
   const { messages } = new Decoder(Stream.fromByteArray(files[name])).read();
-  return analyseRun(messages.recordMesgs ?? [], messages.eventMesgs ?? []);
+  return analyseRun(messages.recordMesgs ?? [], messages.eventMesgs ?? [], totalAscent);
 }
 
 Deno.serve(async (req) => {
@@ -140,15 +140,15 @@ Deno.serve(async (req) => {
 
     // Run files, newest first. One bad file is marked and never blocks the rest;
     // a refused or failed download stays pending and is tried again next time.
-    const queue = await db.from("garmin_workouts").select("activity_id")
+    const queue = await db.from("garmin_workouts").select("activity_id, running")
       .eq("user_id", OWNER_USER_ID).eq("file_status", "pending")
       .order("started_at", { ascending: false }).limit(MAX_FILES);
     check("queue read", queue.error);
     let files = 0, fileError: string | null = null;
-    for (const { activity_id } of queue.data ?? []) {
+    for (const { activity_id, running } of queue.data ?? []) {
       let patch: Record<string, unknown>;
       try {
-        patch = { ...(await readRunFile(token, activity_id as number)), file_status: "done" };
+        patch = { ...(await readRunFile(token, activity_id as number, num(running?.elevationGain))), file_status: "done" };
         files++;
       } catch (e) {
         fileError = String((e as Error).message).slice(0, 200);
