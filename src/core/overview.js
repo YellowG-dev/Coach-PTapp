@@ -21,6 +21,7 @@
 // }
 
 import { dateKey, getWeekMonday } from "./dates.js";
+import { vo2Points } from "./garmin.js";
 import { resolveSchedule } from "./engine.js";
 import { recordedWorkouts, dedupe, weeklyCardioMinutes, isCardioActivity, nonCardioSlotFor } from "./cardio.js";
 import { resolveForDate, slotOptionsFor, blocksFor, NON_CARDIO_SLOTS } from "./program-schema.js";
@@ -147,6 +148,7 @@ export function trackingItems(def, names) {
         label: item.label || labelFor(item.id, names),
         unit: item.unit || "",
         rollingTotal: item.rollingTotal || null,
+        garmin: item.garmin || null,
       });
     }
   }
@@ -308,6 +310,10 @@ function trackingMetric(trackId, ctx) {
   if (!item) return none("Not tracked in the programme in force");
   const keys = last7Keys(ctx.today);
   const logged = payloadsInWindow(ctx, keys);
+
+  // Measured by Garmin, not typed (garmin.js): its latest reading is the value.
+  const measured = item.garmin === "vo2max" ? vo2Points(ctx.garminVo2, {}, null).pop() : null;
+  if (measured) return m(`${measured.value}${item.unit ? " " + item.unit : ""}`, "Garmin " + measured.day.slice(5));
 
   if (item.kind === "numbers" && !item.rollingTotal) {
     const idx = indexByDay(ctx.logRows);
@@ -591,6 +597,7 @@ export function buildPersonCtx(data, person, extras) {
     days: (w.days || {})[person.id] || [],
     workouts: (w.workouts || {})[person.id] || [],
     connections: (w.connections || []).filter((c) => c.user_id === person.id),
+    garminVo2: (w.garminVo2 || {})[person.id] || [],
     ...extras,
   };
 }

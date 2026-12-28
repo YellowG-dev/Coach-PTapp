@@ -12,6 +12,7 @@ import {
   labelForLoadKey,
   dateKey,
 } from "./engine.js";
+import { vo2Points } from "./garmin.js";
 import { indexByDay } from "./adherence.js";
 import { collapseDays } from "./recovery.js";
 import { labelFor } from "./shape.js";
@@ -150,6 +151,17 @@ export function trackedCards(ctx, rows) {
   for (const raw of list(t.numbers)) {
     const cfg = norm(raw);
     if (!cfg || typeof cfg.id !== "string" || cfg.chart === false) continue;
+    // Measured by Garmin: typed values up to its first reading, then Garmin's.
+    const measured = cfg.garmin === "vo2max" ? vo2Points(ctx.garminVo2, indexByDay(ctx.logRows), cfg.id) : [];
+    if (measured.length) {
+      out.push({
+        id: cfg.id, title: cfg.label || cfg.id, unit: cfg.unit ? ` ${cfg.unit}` : "", color: FALLBACK.numbers,
+        data: measured.map((p) => ({ label: p.label, value: p.value, avg: p.value })), hideValue: true,
+        domain: ["dataMin - 1", "dataMax + 1"],
+        note: "Read from Garmin. Values before its first reading were typed in.",
+      });
+      continue;
+    }
     if (cfg.rollingTotal) {
       const data = recent(computeRollingTotal(rows, cfg.id, { windowDays: cfg.rollingTotal }));
       if (data.some((d) => d.value > 0)) {
