@@ -23,6 +23,8 @@ change here does nothing until it is deployed.
   matched against the Oura session with the same start minute.
 - `wearable-sync` code v11 (28 Dec 2026): Polar sport id 25 → `crossCountrySkiing`
   (classic style, named by John). Four stored rows relabelled.
+  Id 24 is skate style (John, 28 Dec 2026); the comment in the deployed source
+  still says "not yet known".
 - `wearable-sync` v9 and `wearable-connect` v2 (13 Nov 2026): Oura workout heart
   rate. Oura's workout documents carry none, so v9 asks the `heartrate` series
   for each real session's own time window and stores the average and maximum
