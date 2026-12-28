@@ -138,6 +138,38 @@ export function mapVo2max(userId: string, rows: unknown) {
   });
 }
 
+/** Body Battery per day. Days without a reading are left out, never stored as 0. */
+export function mapDays(userId: string, body: unknown) {
+  const rows = (body as Obj | null)?.data;
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((r) => {
+    const b = (r as Obj)?.bodyBattery as Obj | null | undefined;
+    const day = (r as Obj)?.calendarDate;
+    const high = round(num(b?.maxValue));
+    return high !== null && typeof day === "string"
+      ? [{
+        user_id: userId, day: day.slice(0, 10), battery_high: high, battery_low: round(num(b?.minValue)),
+        battery_charged: round(num(b?.chargedValue)), battery_drained: round(num(b?.drainedValue)),
+        fetched_at: new Date().toISOString(),
+      }]
+      : [];
+  });
+}
+
+/** The zones in force now, or null when Garmin's answer is not five rising floors. */
+export function mapZones(body: unknown) {
+  if (!Array.isArray(body) || !body.length) return null;
+  // One entry per sport that has its own zones; the general one applies to the rest.
+  const z = (body.find((r) => (r as Obj)?.sport === "DEFAULT") ?? body[0]) as Obj;
+  const f = [1, 2, 3, 4, 5].map((n) => round(num(z[`zone${n}Floor`])));
+  if (f.some((v, i) => v === null || v <= 0 || (i > 0 && v <= f[i - 1]!))) return null;
+  return {
+    z1: f[0]!, z2: f[1]!, z3: f[2]!, z4: f[3]!, z5: f[4]!,
+    max_hr: round(num(z.maxHeartRateUsed)), lthr: round(num(z.lactateThresholdHeartRateUsed)),
+    method: (z.trainingMethod as string) ?? null,
+  };
+}
+
 /* ------------------------------ run analysis ------------------------------ */
 
 type Mesg = Record<string, unknown>;
