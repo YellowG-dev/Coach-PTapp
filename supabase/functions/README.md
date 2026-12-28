@@ -11,7 +11,7 @@ change here does nothing until it is deployed.
 | `wearable-connect` | **3** (29 Nov 2026) | true | verbatim |
 | `wearable-callback` | 2 | false | verbatim (its `shared.ts` still has the pre-heartrate scope string, which it never reads) |
 | `wearable-cron` | **3** (27 Dec 2026) | false | verbatim **except the gate key, redacted** |
-| `garmin-sync` | **3** (28 Dec 2026) | true | verbatim |
+| `garmin-sync` | **4** (28 Dec 2026) | true | verbatim |
 | `client-invite` | **1** (27 Dec 2026) | true | verbatim |
 | `wearable-probe` | 3 | — | not copied; its table is gone, deletion candidate |
 
@@ -42,6 +42,8 @@ change here does nothing until it is deployed.
   `garmin_sync_state.last_error`, except a refused call, which shows only in the
   cron response. Units in `garmin_workouts.running`: stride and vertical
   oscillation in cm, ground contact in ms, vertical ratio in %.
+  Climb per km (`ascent_m`) is fitted to Garmin's own elevation gain, because raw
+  watch altitude jitters; it is null when the two cannot be matched.
   `node test-garmin-sync.mjs` runs the real source against a fake Garmin.
 - The gate against duplicates is in `cardio.js` (`dedupe`, and `matchDay`'s
   answered-session rule), not in the database.
