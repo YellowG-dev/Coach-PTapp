@@ -231,5 +231,15 @@ ok("the 30-day session window follows `now`, not the wall clock", () => {
 });
 
 console.log(`\n${checks - failures}/${checks} checks passed.`);
+ok("one session from two devices counts once (28 Dec 2026)", () => {
+  const w = (vendor, id, sport, started_at, duration_minutes) => ({ user_id: "u", vendor, vendor_session_id: id, sport, source: vendor === "oura" ? "workout_heart_rate" : null, day: "2026-12-28", started_at, duration_minutes });
+  const r = buildRecovery([], [
+    w("oura", "o1", "running", "2026-12-28T10:01:00Z", 44), w("garmin", "g1", "running", "2026-12-28T10:00:00Z", 45),
+    w("oura", "o2", "strengthTraining", "2026-12-28T15:01:00Z", 60),
+  ], "u", new Date("2026-12-28T20:00:00Z"));
+  assert.equal(r.sessions30, 2);
+  assert.equal(r.sessionMinutes30, 105);
+});
+
 console.log(`\nverify-recovery: ${checks - failures} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

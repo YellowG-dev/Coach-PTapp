@@ -10,7 +10,8 @@ change here does nothing until it is deployed.
 | `wearable-sync` | **12** (27 Dec 2026, code v10) | true | verbatim |
 | `wearable-connect` | **3** (29 Nov 2026) | true | verbatim |
 | `wearable-callback` | 2 | false | verbatim (its `shared.ts` still has the pre-heartrate scope string, which it never reads) |
-| `wearable-cron` | 1 | false | verbatim **except the gate key, redacted** |
+| `wearable-cron` | **3** (27 Dec 2026) | false | verbatim **except the gate key, redacted** |
+| `garmin-sync` | **3** (28 Dec 2026) | true | verbatim |
 | `client-invite` | **1** (27 Dec 2026) | true | verbatim |
 | `wearable-probe` | 3 | — | not copied; its table is gone, deletion candidate |
 
@@ -28,12 +29,24 @@ change here does nothing until it is deployed.
   (`hr.unavailable` in the response) until the person reconnects. Oura rows no
   longer write `hr_avg`/`hr_max` as null, so a re-sync never wipes a stored
   value. `node test-oura-hr.mjs` runs the real source against a fake Oura.
+- `garmin-sync` (27-28 Dec 2026): John's own Garmin data through Garmin's
+  Personal API. `wearable-cron` calls it last. Detail (zones, load, VO2max, km
+  splits) goes to `garmin_workouts` and `garmin_vo2max`; each session is also
+  written to `wearable_workouts` as vendor `garmin`, linked by
+  `vendor_session_id` = `activity_id`. Sport names are mapped in `map.ts`; an
+  unknown one is stored as `garmin:<name>`. Faults show in
+  `garmin_sync_state.last_error`, except a refused call, which shows only in the
+  cron response. Units in `garmin_workouts.running`: stride and vertical
+  oscillation in cm, ground contact in ms, vertical ratio in %.
+  `node test-garmin-sync.mjs` runs the real source against a fake Garmin.
+- The gate against duplicates is in `cardio.js` (`dedupe`, and `matchDay`'s
+  answered-session rule), not in the database.
 - `wearable-cron` must never be deployed from this copy: its key is a
   placeholder. The real key lives in the deployed function and in the body of
   the pg_cron job `wearable-nightly-sync` (`0 6,15 * * *` UTC).
 - Secrets used (names only): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
   `SUPABASE_ANON_KEY`, `STATE_SIGNING_KEY`, `OURA_CLIENT_ID/SECRET`,
-  `POLAR_CLIENT_ID/SECRET`, optional `WEARABLE_RETURN_URL`.
+  `POLAR_CLIENT_ID/SECRET`, `GARMIN_PERSONAL_API_KEY` (lasts a year at most), optional `WEARABLE_RETURN_URL`.
 
 **Rule when changing one:** fetch the deployed source first, change that, deploy,
 then commit the deployed bytes here in the same pass — never the other way round.
