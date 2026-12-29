@@ -11,7 +11,7 @@ change here does nothing until it is deployed.
 | `wearable-connect` | **3** (29 Nov 2026) | true | verbatim |
 | `wearable-callback` | 2 | false | verbatim (its `shared.ts` still has the pre-heartrate scope string, which it never reads) |
 | `wearable-cron` | **3** (27 Dec 2026) | false | verbatim **except the gate key, redacted** |
-| `garmin-sync` | **5** (28 Dec 2026) | true | verbatim |
+| `garmin-sync` | **6** (29 Dec 2026) | true | verbatim |
 | `client-invite` | **1** (27 Dec 2026) | true | verbatim |
 | `wearable-probe` | 3 | — | not copied; its table is gone, deletion candidate |
 
@@ -45,6 +45,9 @@ change here does nothing until it is deployed.
   Body Battery goes to `garmin_days`; Garmin's heart rate zones to `garmin_zones`,
   one row each time they change. A fault in these two is stored as `extras: ...`
   and never stops the sessions.
+  When Garmin does not answer (5xx, timeout) a request is tried up to two more
+  times, after 3 and 8 seconds, within 40 seconds of the start. A refusal (4xx) is
+  never repeated.
   Climb per km (`ascent_m`) is fitted to Garmin's own elevation gain, because raw
   watch altitude jitters; it is null when the two cannot be matched.
   `node test-garmin-sync.mjs` runs the real source against a fake Garmin.

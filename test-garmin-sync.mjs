@@ -73,7 +73,11 @@ globalThis.fakeClient = () => ({ from(t) {
       if (ord) hit = [...hit].sort((a, b) => a[ord] < b[ord] ? 1 : -1); hit = hit.slice(0, lim); res({ data: single ? hit[0] ?? null : hit, error: null }); } };
   return q; } });
 let svc = "sb_secret_REAL"; let handler; globalThis.Deno = { env: { get: (n) => n === "GARMIN_PERSONAL_API_KEY" ? "FAKEKEY" : n === "SUPABASE_SERVICE_ROLE_KEY" ? svc : "x" }, serve: (h) => { handler = h; } };
+// The waits before a new try are recorded and skipped; `faults` are served first.
+const waits = [], faults = [], realTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (f, ms, ...a) => { if (ms >= 1000) waits.push(ms); return realTimeout(f, ms >= 1000 ? 0 : ms, ...a); };
 globalThis.fetch = async (u, init) => { calls.push([u, init?.method ?? "GET"]); const url = new URL(u);
+  if (faults.length) { const f = faults.shift(); if (typeof f === "number") return new Response("", { status: f }); if (f) throw f; }
   if (u.endsWith("/token")) return mode === "badkey" ? new Response("FAKEKEY", { status: 401 }) : new Response("TOK");
   if (u.includes("maxmet")) { const [a, b] = url.pathname.split("/").slice(-2); return Response.json([today, m.addDays(today, -40)].filter((d) => d >= a && d <= b).map((d) => ({ generic: { calendarDate: d, vo2MaxPreciseValue: 41.4 }, cycling: null }))); }
   if (u.includes("search/activities")) { const p = url.searchParams; const l = garmin.filter((x) => x.startTimeLocal.slice(0, 10) >= p.get("startDate") && x.startTimeLocal.slice(0, 10) <= p.get("endDate")); return Response.json(l.slice(+p.get("start"), +p.get("start") + +p.get("limit"))); }
@@ -114,6 +118,17 @@ reset(); consent = false; x = await run(); ok("no consent → no calls, nothing 
 reset(); mode = "badkey"; x = await run(); ok("expired key → clear error, key not leaked", x.s === 500 && tables.garmin_sync_state[0].last_error === "garmin token failed (401)" && !JSON.stringify([x, tables]).includes("FAKEKEY"));
 reset(); mode = "429"; x = await run(); ok("rate limit → workouts saved, file retried later", x.s === 200 && W().length === 2 && W()[0].file_status === "pending"); mode = "ok"; await run(); ok("…and done on next run", W()[0].file_status === "done");
 reset(); mode = "nodays"; x = await run(); ok("no Body Battery → sessions still saved, fault reported", x.s === 200 && W().length === 2 && A().length === 2 && /^extras: garmin usersummary-service failed \(500\)/.test(tables.garmin_sync_state[0].last_error) && !!tables.garmin_sync_state[0].last_synced_at, tables.garmin_sync_state[0].last_error); mode = "ok";
+const tokens = () => calls.filter(([u]) => u.endsWith("/token")).length;
+const state = () => tables.garmin_sync_state[0];
+reset(); waits.length = 0; faults.push(504); x = await run(); ok("one 504 on the token (29 Dec) → waits 3 s, tries again, all synced", x.s === 200 && tokens() === 2 && waits.join() === "3000" && W().length === 2 && state().last_error === null, JSON.stringify([x, waits]));
+reset(); waits.length = 0; faults.push(new DOMException("t", "TimeoutError"), 502); x = await run(); ok("a timeout and a 502 → third try works", x.s === 200 && tokens() === 3 && waits.join() === "3000,8000");
+reset(); waits.length = 0; faults.push(504, 504, 504); x = await run(); ok("three faults → gives up, says why", x.s === 500 && tokens() === 3 && state().last_error === "garmin token failed (504)" && !state().last_synced_at);
+reset(); waits.length = 0; faults.push(null, 503); x = await run(); ok("a fault after the token is tried again too", x.s === 200 && tokens() === 1 && waits.join() === "3000" && state().last_error === null);
+reset(); mode = "badkey"; waits.length = 0; await run(); ok("a refused key is never tried again", tokens() === 1 && !waits.length);
+reset(); mode = "429"; await run(); ok("nor is a rate limit", !waits.length && calls.filter(([u]) => u.includes("download")).length === 1); mode = "ok";
+{ const now = Date.now; let t = now(); Date.now = () => t; reset(); waits.length = 0; const f = globalThis.fetch;
+  globalThis.fetch = async (...a) => { t += 20_000; return f(...a); }; faults.push(504, 504, 504); x = await run(); globalThis.fetch = f; Date.now = now; faults.length = 0;
+  ok("slow faults → no new try after the time window", x.s === 500 && tokens() === 2, JSON.stringify([tokens(), waits])); }
 reset(); mode = "badzip"; x = await run(); ok("broken file marked failed, rest saved", x.s === 200 && W()[0].file_status === "failed" && W().length === 2);
 reset({ garmin: Array.from({ length: 250 }, (_, i) => act(i + 1, today, "walking")) }); x = await run(); ok("250 activities → all pages read", W().length === 250);
 ok("only the token call is a POST", calls.every(([u, k]) => (k === "POST") === u.endsWith("/token")));
