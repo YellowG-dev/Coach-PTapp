@@ -25,6 +25,8 @@ const PAGE = 100;
 const MAX_FILES = 15;     // run files per call; the rest wait for the next call
 const PAUSE_MS = 200;
 const TIMEOUT_MS = 20_000;
+const RETRY_MS = [3_000, 8_000];  // wait before the second and the third try
+const RETRY_WINDOW_MS = 40_000;   // no new try later than this: the cron job waits 60 s
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -38,13 +40,37 @@ function isServiceCall(req: Request): boolean {
   return !!service && bearer === service;
 }
 
+/**
+ * One request to Garmin, tried again when Garmin itself did not manage to answer
+ * (5xx, timeout, dropped connection). On 29 Dec 2026 a single 504 on the token
+ * lost the whole morning run. A refusal (4xx: key, rate limit) is an answer and is
+ * never repeated. Every request here only reads, so repeating it is safe.
+ */
+let retryUntil = 0;
+async function ask(url: string, init: RequestInit): Promise<Response> {
+  for (let i = 0; ; i++) {
+    let res: Response | null = null, fault: unknown = null;
+    try {
+      res = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      if (res.status < 500) return res;
+    } catch (e) {
+      fault = e;
+    }
+    if (i >= RETRY_MS.length || Date.now() + RETRY_MS[i] > retryUntil) {
+      if (res) return res;
+      throw fault;
+    }
+    await res?.body?.cancel();
+    await sleep(RETRY_MS[i]);
+  }
+}
+
 async function garminToken(): Promise<string> {
   const key = Deno.env.get("GARMIN_PERSONAL_API_KEY")?.trim();
   if (!key) throw new Error("missing GARMIN_PERSONAL_API_KEY");
-  const res = await fetch(BASE + TOKEN_PATH, {
+  const res = await ask(BASE + TOKEN_PATH, {
     method: "POST",
     headers: { Accept: "*/*", Authorization: `ApiKey ${key}` },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const text = (await res.text()).trim();
   if (!res.ok) throw new Error(`garmin token failed (${res.status})`);
@@ -53,9 +79,8 @@ async function garminToken(): Promise<string> {
 
 async function garminGet(token: string, path: string, accept = "application/json"): Promise<Response> {
   await sleep(PAUSE_MS);
-  const res = await fetch(BASE + path, {
+  const res = await ask(BASE + path, {
     headers: { Accept: accept, Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   // Path without its query: enough to find the fault, nothing personal in it.
   if (!res.ok) throw new Error(`garmin ${path.split("?")[0].split("/")[1]} failed (${res.status})`);
@@ -79,6 +104,7 @@ async function readRunFile(token: string, activityId: number, totalAscent: numbe
 
 Deno.serve(async (req) => {
   if (!isServiceCall(req)) return json({ error: "not allowed" }, 403);
+  retryUntil = Date.now() + RETRY_WINDOW_MS;
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
     auth: { persistSession: false },
