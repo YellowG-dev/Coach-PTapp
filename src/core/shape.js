@@ -22,6 +22,9 @@
 const KNOWN_KEYS = [
   "done", "loads", "subs", "exNotes", "numbers", "scales", "choices",
   "notes", "gentler", "deload", "weekType",
+  // Which of `numbers` the client app filled in from MyFitnessPal (client 5.15.0).
+  // Bookkeeping for that app: the numbers themselves are already on the card.
+  "filled",
 ];
 
 /** Legacy `nutrition` keys -> the tracked-metric IDs they became. */

@@ -103,6 +103,8 @@ const u = shapeDay(JUHA_0917);
 check("ab-wheel reps-only renders", formatSets(u.exercises.find((e) => e.id === "ab-wheel").sets), "×10, ×10, ×8");
 check("zero-weight sets kept, not treated as empty", formatSets(u.exercises.find((e) => e.id === "up-8").variants[0].sets), "0×12, 0×10, 0×10");
 check("nutrition numbers surfaced", u.measurements.filter((m) => m.id.startsWith("nut-")).length, 4);
+const fed = shapeDay({ ...JUHA_0917, filled: { "nut-cal": 1480 } });
+check("numbers the client app filled in itself are not shown as unrecognised", [fed.unknown, fed.measurements.length], [u.unknown, u.measurements.length]);
 check("knee scale read", u.ratings.find((r) => r.id === "chk-knee").value, 2);
 check("alcohol choice read", u.ratings.find((r) => r.id === "chk-alcohol").value, "none");
 check("mob-1 not shown as exercise (no sets)", Boolean(u.exercises.find((e) => e.id === "mob-1")), false);
