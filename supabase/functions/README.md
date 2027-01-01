@@ -13,6 +13,7 @@ change here does nothing until it is deployed.
 | `wearable-cron` | **3** (27 Dec 2026) | false | verbatim **except the gate key, redacted** |
 | `garmin-sync` | **6** (29 Dec 2026) | true | verbatim |
 | `client-invite` | **1** (27 Dec 2026) | true | verbatim |
+| `nutrition-ingest` | **1** (1 Jan 2027) | **false**, checks its own key | verbatim |
 | `wearable-probe` | 3 | — | not copied; its table is gone, deletion candidate |
 
 - Each function deploys its own `shared.ts` copy. The copies differ only in a
@@ -51,6 +52,16 @@ change here does nothing until it is deployed.
   Climb per km (`ascent_m`) is fitted to Garmin's own elevation gain, because raw
   watch altitude jitters; it is null when the two cannot be matched.
   `node test-garmin-sync.mjs` runs the real source against a fake Garmin.
+- `nutrition-ingest` (1 Jan 2027): John's own meals. MyFitnessPal writes them to
+  Health Connect on his phone, and the app HC Webhook sends them here, with the key
+  in the header `x-nutrition-key`. Table `nutrition_records`, one row per meal;
+  `save_nutrition_records` stores a message whole or not at all, and an older copy
+  never replaces a newer one. It never writes to `day_logs`: the client app fills its
+  own fields from the table (`src/core/food.js` in the client repos). Only records
+  from MyFitnessPal count, so a second food app cannot double a day. In HC Webhook,
+  Nutrition must stay on "Full": merged records carry no id.
+  `node test-nutrition-ingest.mjs` runs the real source against a fake database.
+- `withdraw_consent('C2')` also deletes `nutrition_records` (1 Jan 2027).
 - The gate against duplicates is in `cardio.js` (`dedupe`, and `matchDay`'s
   answered-session rule), not in the database.
 - `wearable-cron` must never be deployed from this copy: its key is a
@@ -64,7 +75,7 @@ change here does nothing until it is deployed.
   started on the hour on 29-30 Dec 2026 got 504 from Garmin.
 - Secrets used (names only): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
   `SUPABASE_ANON_KEY`, `STATE_SIGNING_KEY`, `OURA_CLIENT_ID/SECRET`,
-  `POLAR_CLIENT_ID/SECRET`, `GARMIN_PERSONAL_API_KEY` (lasts a year at most), optional `WEARABLE_RETURN_URL`.
+  `POLAR_CLIENT_ID/SECRET`, `GARMIN_PERSONAL_API_KEY` (lasts a year at most), `NUTRITION_WEBHOOK_KEY` (24 characters or more, the same as in HC Webhook), optional `WEARABLE_RETURN_URL`.
 
 **Rule when changing one:** fetch the deployed source first, change that, deploy,
 then commit the deployed bytes here in the same pass — never the other way round.
