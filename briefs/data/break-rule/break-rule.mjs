@@ -38,7 +38,7 @@ export function breakState(rule, log, day, isRuleExercise = () => false) {
     if (phase === "break" && last <= rule.releaseAt && num(d) - num(lastBreak) >= rule.minDays) { phase = "ease"; test = null; }
   };
   for (const d of Object.keys(log).filter((x) => x <= day).sort()) {
-    settle(d);
+    settle(str(num(d) - 1));
     const s = scoreOf(rule, log[d]);
     if (s !== null) {
       last = s;
@@ -46,8 +46,8 @@ export function breakState(rule, log, day, isRuleExercise = () => false) {
       else if (phase === "ease" && test && d > test && s <= rule.releaseAt) phase = "none";
       else if (phase === "none" && s >= rule.cautionAt) phase = "caution";
       else if (phase === "caution" && s <= rule.releaseAt) phase = "none";
-      settle(d);
     }
+    settle(d);
     if (phase === "ease" && !test && firstStepDone(rule, log[d], isRuleExercise)) test = d;
   }
   settle(day);

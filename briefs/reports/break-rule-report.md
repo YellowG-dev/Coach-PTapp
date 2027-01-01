@@ -11,6 +11,20 @@ nothing is merged. **The `app.jsx` lock holds until the four client PRs are merg
 Clients `5.14.0-beta1`, Coach `0.17.0`. No programme has the rule yet, so merging changes
 nothing anyone sees, apart from the sign-in text and the free step target.
 
+## Fix after review
+
+A 4, a 2 the next day, then a 3 on the first possible release day gave "ease". It must
+stay "break", because a 3 releases nothing. The gap was in the brief's reference logic.
+
+- `src/core/break-rule.js` (all five) and `briefs/data/break-rule/break-rule.mjs`: a day is
+  now settled after its own score is read, also on a day without a score.
+- Two cases added to `break-rule.cases.mjs` and `test-break-rule.mjs`. The first failed
+  before the fix and passes now.
+- Checked on 30,000 random logs: a score above 2 never ends a break, and the phase
+  changed only from this case onward.
+- All five were rebuilt and every gate was run again. The gate lines and hashes below are
+  from that run.
+
 ## Changes
 
 **The four clients (same change in each)**
@@ -22,7 +36,7 @@ nothing anyone sees, apart from the sign-in text and the free step target.
 | `src/core/program-schema.js` | Accepts `breakRule` and rejects a broken one with a readable reason. |
 | `src/app.jsx` | Banner, question and advice, badge, "Do it anyway", "Choose a replacement", first-step buttons, Calendar label. The sentence about a Safari link is gone from the sign-in text. |
 | `src/core/program-<client>.js` | Version. |
-| `test-break-rule.mjs` (new) | The 19 cases and the other checks in §6.1. |
+| `test-break-rule.mjs` (new) | The 21 cases (19, and two from the review) and the other checks in §6.1. |
 | `test-break-rule-app.mjs` (new) | §6.2, on the real app. |
 | `verify-theme.mjs` | **Existing test changed:** it pins the number of themed components, now 14 instead of 12 (the badge and the banner). |
 | `CLAUDE.md` | The two new tests. |
@@ -67,7 +81,7 @@ Last line of each gate. Every gate exits 0, and every build too.
 |---|---|---|---|---|
 | `test-block-sports.mjs` | 30 passed, 0 failed | 30 passed, 0 failed | 30 passed, 0 failed | 30 passed, 0 failed |
 | `test-break-rule-app.mjs` | 47 passed, 0 failed | 47 passed, 0 failed | 47 passed, 0 failed | 47 passed, 0 failed |
-| `test-break-rule.mjs` | 58 passed, 0 failed | 58 passed, 0 failed | 58 passed, 0 failed | 58 passed, 0 failed |
+| `test-break-rule.mjs` | 60 passed, 0 failed | 60 passed, 0 failed | 60 passed, 0 failed | 60 passed, 0 failed |
 | `test-cardio-client.mjs` | 32 passed, 0 failed | 32 passed, 0 failed | 32 passed, 0 failed | 32 passed, 0 failed |
 | `test-cardio.mjs` | 101 passed, 0 failed | 101 passed, 0 failed | 101 passed, 0 failed | 101 passed, 0 failed |
 | `test-categories.mjs` | 30 passed, 0 failed | 30 passed, 0 failed | 36 passed, 0 failed | 38 passed, 0 failed |
@@ -98,7 +112,7 @@ Last line of each gate. Every gate exits 0, and every build too.
 
 | Gate | Last line |
 |---|---|
-| `test-break-rule.mjs` | 68 passed, 0 failed |
+| `test-break-rule.mjs` | 70 passed, 0 failed |
 | `test-client-invite.mjs` | 13 passed, 0 failed |
 | `test-garmin-sync.mjs` | ALL PASSED |
 | `test-oura-hr.mjs` | 17 passed, 0 failed |
@@ -138,10 +152,10 @@ SHA-256, checked after the last build.
 
 | File | Same in | Hash |
 |---|---|---|
-| `src/core/break-rule.js` | all five | `b5c3d6b5dd3341ca4ba1417bfc1068bb5afdf40c02305cdc3bdff95b02f8db95` |
+| `src/core/break-rule.js` | all five | `fd753188dba9ad6af0c6dbc370028d3b1503e04779c53cb8c3f9ddc6d91ececb` |
 | `src/core/engine.js` | all five | `2694a7ca8dad249bc2f32472c3c677e2a0d2ec1e10f3244b5dca9106464c2a86` |
 | `src/core/program-schema.js` | all five | `0c145775374389b0c1f37d0494224adc43af1d571b134e6aa9a5e4bf53829888` |
-| `test-break-rule.mjs` | all five | `af61ce8bcb21f9d0d1ca73ef3043a1aa7dec8f88b86b92b26c69096d71d5baa4` |
+| `test-break-rule.mjs` | all five | `0c73446fcba45422b654b7f8404b8dbca9d9bb3cb2bd0cd708075da6cea0750a` |
 | `src/app.jsx` | the four clients | `94c61fcbe7b230f6fd6de4af588f113a2c929773f448e0b59c2deee5381988fb` |
 | `CLAUDE.md` | the four clients | `61e32023e856964ae5c0e4a5c0168d4cc318bdc1516ec01c929325282e963b8a` |
 | `test-break-rule-app.mjs` | the four clients | `8c54782c42befd8d6f5d8724bb5b1a95b8650bda00da616e843593646850584c` |
@@ -149,14 +163,12 @@ SHA-256, checked after the last build.
 
 ## Open
 
-**For John to decide (neither blocks the merge)**
+**Decided in the review: both stay as built**
 
-1. **Days to come.** §4.7 says a future day shows a break only before the earliest
-   release date. Caution and the wait for the first step have no such date, so future
-   days show nothing in those phases. Is that what you want?
-2. **A rule that names a retired block** stops every publish for that client, until the
-   block is restored or the rule is changed. Coach cannot edit the rule (out of scope),
-   so the change would come from chat.
+1. A future day shows a break only before the earliest release date, and nothing in
+   caution or while waiting for the first step.
+2. A rule that names a retired block stops every publish for that client, until the block
+   is restored or the rule is changed.
 
 **Different from the brief**
 
