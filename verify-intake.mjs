@@ -46,6 +46,11 @@ check("an answer to a question no longer shown is not sent", () => {
 });
 check("unknown fields, unknown options and blanks are dropped", () =>
   assert.deepEqual(cleanAnswers({ evil: 1, goal1: "  a ", goal2: "  ", types: ["run", "golf"], rhythm: "x" }), { goal1: "a", types: ["run"] }));
+check("Garmin is a known device, and the body composition option is named in both languages", () => {
+  const rows = (lang) => reviewRows({ device: ["garmin"], tests: ["inbody"] }, lang).map((r) => r.text);
+  assert.ok(rows("fi").includes("Garmin")); assert.ok(rows("fi").includes("Kehonkoostumusmittaus"));
+  assert.ok(rows("en").includes("Body composition measurement"));
+});
 check("'none' stands alone", () => assert.deepEqual(cleanAnswers({ device: ["oura", "none"] }).device, ["none"]));
 check("numbers: decimal comma read, out of range is a problem", () => {
   assert.equal(cleanAnswers({ track: ["nutrition"], weight: "72,5" }).weight, 72.5);

@@ -180,7 +180,7 @@ await check("inputs are labelled, at least 16 px and 44 px high; the page does n
 await check("a draft survives a reload, on the same step; Enter never sends", () => run(open, async (o) => {
   await fillToLast(o);
   await o.page.locator("#f-else").fill("Iltaisin paras aika");
-  await o.page.getByText("InBody", { exact: true }).click();
+  await o.page.getByText("Kehonkoostumusmittaus", { exact: true }).click();
   await o.page.locator("#f-testResults").press("Enter");
   await o.page.reload();
   await o.sees("Vaihe 5/5");

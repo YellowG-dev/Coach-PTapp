@@ -3,7 +3,8 @@
 // all use this one file.
 //
 // Step 10 Phase 4. Question texts approved by John 27 Dec 2026 (Claude Doc
-// "PT app — Intake questions"). Change a text or an option → change
+// "PT app — Intake questions"); Garmin and the body composition wording 1 Jan
+// 2027. An option's id never changes, only its text. Change a text or an option → change
 // INTAKE_VERSION, because stored answers name the version they were given on.
 //
 // Answers are one flat object, field id → value:
@@ -15,7 +16,7 @@
 // NEVER put a real person's answers in this repo: not in a test, a fixture, a
 // comment or a report. The repo is public and answers are health data.
 
-export const INTAKE_VERSION = "2026-12-27-v1";
+export const INTAKE_VERSION = "2027-01-01-v1";
 
 const o = (id, fi, en) => ({ id, fi, en });
 const YES_NO = [o("yes", "Kyllä", "Yes"), o("no", "Ei", "No")];
@@ -137,7 +138,7 @@ export const INTAKE_SECTIONS = [
         use: "Wearable connection",
         fields: [
           { id: "device", type: "multi", options: [
-            o("oura", "Oura", "Oura"), o("polar", "Polar", "Polar"), o("other", "Muu", "Other"),
+            o("oura", "Oura", "Oura"), o("polar", "Polar", "Polar"), o("garmin", "Garmin", "Garmin"), o("other", "Muu", "Other"),
             { ...o("none", "Ei mitään", "None"), alone: true }] },
           { id: "deviceOther", type: "text", when: { field: "device", any: ["other"] }, fi: "Mikä laite?", en: "Which device?" },
         ] },
@@ -169,7 +170,7 @@ export const INTAKE_SECTIONS = [
         use: "Test schedule, baseline",
         fields: [
           { id: "tests", type: "multi", options: [
-            o("inbody", "InBody", "InBody"), o("vo2max", "VO2max", "VO2max"), o("trial", "Aikakoe", "Time trial"),
+            o("inbody", "Kehonkoostumusmittaus", "Body composition measurement"), o("vo2max", "VO2max", "VO2max"), o("trial", "Aikakoe", "Time trial"),
             { ...o("none", "Ei mitään", "None"), alone: true }] },
           { id: "testResults", type: "text", when: { field: "tests", any: ["inbody", "vo2max", "trial"] },
             fi: "Viimeisin tulos ja päivä", en: "Latest result and date" },
