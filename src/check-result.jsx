@@ -1,6 +1,16 @@
 import React from "react";
 import { THEME as T } from "./config.jsx";
 
+/** Said instead of "changes the client's app" while the client has no programme. */
+export const firstProgrammeNote = (name) =>
+  `Publishing saves ${name}'s first programme. They see it once their app is set up.`;
+
+/** The line after publishing. A first programme has no days to re-score. */
+export const publishedText = (p) =>
+  p.ok
+    ? `Published ${p.row.id}, effective ${p.row.effective_from}.${p.first ? "" : " The days above have been re-scored."}`
+    : "✕ " + p.error;
+
 /**
  * The outcome of a preflight() check: what replaces what, blocking problems,
  * warnings, the pass line and the informational findings. Shared by the paste

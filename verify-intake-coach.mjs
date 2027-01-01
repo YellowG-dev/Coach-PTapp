@@ -220,7 +220,7 @@ for (const [name, prepare] of Object.entries(routes)) {
 await check("a new client without programme or logs renders on every tab", () => run({ intakes: [submitted(NEW)] }, async ({ page, go }) => {
   const expected = {
     overview: "No programme assigned", log: "No days logged yet", recovery: "Progress",
-    programme: "This client has no programme version at all.", versions: "No programme versions",
+    programme: "First programme for Uuno", versions: "No programme versions",
   };
   for (const [tab, text] of Object.entries(expected)) {
     await go(NEW, tab);
@@ -228,7 +228,7 @@ await check("a new client without programme or logs renders on every tab", () =>
     const main = await page.locator("main").innerText();
     assert.doesNotMatch(main, /NaN|undefined|null|\[object|Invalid Date/, tab);
   }
-  // The first programme goes in here until Phase 4b, so the warning must too.
+  // A first programme can also be pasted in here, so the warning must show too.
   await page.getByRole("button", { name: /Publish a new program version/ }).click();
   await page.getByLabel("I have copied what matters").waitFor();
   await page.locator("textarea").fill(JSON.stringify(definition));

@@ -9,7 +9,7 @@ import { currentUser, onAuthChange, sendMagicLink, verifyCode, signOut, isConfig
 import { loadAll, insertProgramVersion, deleteFutureVersion, canDeleteVersion, setCoachingEnd } from "./core/data.js";
 import { consentSummary, deletionDue, fmtDate } from "./core/consent-view.js";
 import { preflight } from "./core/publish.js";
-import { CheckResult } from "./check-result.jsx";
+import { CheckResult, publishedText, firstProgrammeNote } from "./check-result.jsx";
 import { InvitePanel, IntakeCard, IntakeWarning, useIntakeGate } from "./intake-coach.jsx";
 import { ProgrammeEditor } from "./editor.jsx";
 import { buildAllAdherence, pctLabel } from "./core/adherence.js";
@@ -17,7 +17,7 @@ import { buildNameMap } from "./core/names.js";
 import { buildRecovery, connectionLabel } from "./core/recovery.js";
 import { Overview } from "./overview.jsx";
 import { buildPersonCtx, needsAttention } from "./core/overview.js";
-import { loadDraft } from "./core/editor.js";
+import { loadDraft, pruneDrafts } from "./core/editor.js";
 import { resolveForDate } from "./core/program-schema.js";
 import { Progress } from "./progress.jsx";
 import { LogWeek, DayCardView } from "./logweek.jsx";
@@ -86,6 +86,7 @@ export default function CoachApp() {
     (async () => {
       const result = await loadAll(user);
       if (dead) return;
+      pruneDrafts(safeStorage(), result);
       setData(result);
       setLoading(false);
     })();
@@ -648,6 +649,7 @@ export function PersonPanel({ tab = "overview", person, days, total, adherence, 
           ownerId={ownerId}
           onPublished={onPublished}
           intake={intake}
+          intakeError={intakeError}
           defaultOpen
         />
       )}
@@ -882,6 +884,7 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [published, setPublished] = useState(null);
+  const first = !(programs || []).some((r) => r.assigned_to === person.id);
 
   // Any change invalidates a previous check, so the button cannot outlive it.
   const edit = (setter) => (v) => {
@@ -915,7 +918,7 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
     }
     const r = await insertProgramVersion(result.row);
     setBusy(false);
-    setPublished(r);
+    setPublished({ ...r, first });
     if (r.ok) {
       setResult(null);
       setText("");
@@ -924,7 +927,7 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
       // percentages from the superseded program until a manual refresh.
       if (onPublished) onPublished();
     }
-  }, [result, onPublished, person.id, gate.blocked, gate.seenAt]);
+  }, [result, onPublished, person.id, gate.blocked, gate.seenAt, first]);
 
   if (!open) {
     return (
@@ -954,10 +957,16 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
       </div>
 
       <p style={{ color: T.textMuted }} className="text-[11px] mt-1 leading-relaxed">
-        This adds a new row; the version in force is never overwritten.{" "}
-        <strong style={{ color: T.textSecondary }}>It changes {person.name}'s app</strong> — from the effective date
-        their app runs this version (Today offers them the reload; it never swaps a session mid-workout), and the days
-        above are scored against it from that date onward.
+        {first ? (
+          <strong style={{ color: T.textSecondary }}>{firstProgrammeNote(person.name)}</strong>
+        ) : (
+          <>
+            This adds a new row; the version in force is never overwritten.{" "}
+            <strong style={{ color: T.textSecondary }}>It changes {person.name}'s app</strong> — from the effective date
+            their app runs this version (Today offers them the reload; it never swaps a session mid-workout), and the
+            days above are scored against it from that date onward.
+          </>
+        )}
       </p>
 
       <label style={{ color: T.textSecondary }} className="text-[11px] block mt-3 mb-1">
@@ -1013,9 +1022,7 @@ export function Publisher({ person, programs, logRows, ownerId, onPublished, def
           style={{ color: published.ok ? T.good : T.warn }}
           className="text-[11px] mt-3 leading-relaxed"
         >
-          {published.ok
-            ? `Published ${published.row.id}, effective ${published.row.effective_from}. The days above have been re-scored.`
-            : "✕ " + published.error}
+          {publishedText(published)}
         </p>
       )}
     </div>
