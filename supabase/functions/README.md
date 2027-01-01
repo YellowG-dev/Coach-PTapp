@@ -55,7 +55,13 @@ change here does nothing until it is deployed.
   answered-session rule), not in the database.
 - `wearable-cron` must never be deployed from this copy: its key is a
   placeholder. The real key lives in the deployed function and in the body of
-  the pg_cron job `wearable-nightly-sync` (`0 6,15 * * *` UTC).
+  the pg_cron job `wearable-nightly-sync`. That job is **inactive on purpose**
+  since 30 Dec 2026 and only keeps the call and its key; do not delete it.
+- The sync runs at **08:17, 15:47 and 21:17 Helsinki time**, summer and winter.
+  The active job is `wearable-sync-helsinki` (`17,47 * * * *` UTC): it compares
+  the Helsinki clock with those three times and then executes the command of
+  `wearable-nightly-sync`. Never on the full hour: all three Garmin runs that
+  started on the hour on 29-30 Dec 2026 got 504 from Garmin.
 - Secrets used (names only): `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
   `SUPABASE_ANON_KEY`, `STATE_SIGNING_KEY`, `OURA_CLIENT_ID/SECRET`,
   `POLAR_CLIENT_ID/SECRET`, `GARMIN_PERSONAL_API_KEY` (lasts a year at most), optional `WEARABLE_RETURN_URL`.
