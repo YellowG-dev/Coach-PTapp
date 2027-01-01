@@ -1,19 +1,24 @@
 import React, { useState, useCallback, useMemo, useEffect } from "react";
-import { insertProgramVersion } from "./core/data.js";
+import { insertProgramVersion, canDeleteVersion } from "./core/data.js";
 import { preflight } from "./core/publish.js";
 import {
-  startDraft, setBlockField, setExerciseField, listEditable,
+  openDraft, setBlockField, setExerciseField, listEditable,
   catalogue, takenExerciseIds, addExistingExercise, addNewExercise, removeExercise, moveExercise,
   addBlock, retireBlock, restoreBlock, setBlockCardio, setHrZones, standardHrZones, setCardioTypes, slugify,
   setScheduleCell, moveScheduleCell, setDayNote, copyWeek, weekFor, setOptionLabel, diffDefinitions, DOW_ORDER, DOW_NAMES,
   saveDraft, loadDraft, clearDraft, draftStatus,
   availableStandardSlots, addStandardSlot, addSlot, slotCountsAsCardio, cardioSlots, useStandardCardioTypes,
-  SPORT_CHOICES, sportProblem,
+  SPORT_CHOICES, sportProblem, canAddWatchFields, addWatchFields, dailyTasks, sameContent,
 } from "./core/editor.js";
-import { slotMetaFor } from "./core/program-schema.js";
+import {
+  FIRST_BASE, NO_CHECKS, familyId, blankProgramme, intakeStart, editDraft,
+  setDailyChecks, readDailyChecks, dailyChecksEditable, dailyCheckProblems, usableChecks,
+  setProgramText, readProgramText, programTabGenerated,
+} from "./core/first-programme.js";
+import { slotMetaFor, STANDARD_SLOTS } from "./core/program-schema.js";
 import { collectLoggedIds } from "./core/validate-program.js";
-import { CheckResult } from "./check-result.jsx";
-import { useIntakeGate, IntakeWarning } from "./intake-coach.jsx";
+import { CheckResult, publishedText, firstProgrammeNote } from "./check-result.jsx";
+import { useIntakeGate, IntakeWarning, Answers, isSubmitted } from "./intake-coach.jsx";
 import { THEME as T, FONT_DISPLAY, FONT_MONO } from "./config.jsx";
 
 const tomorrow = () => {
@@ -366,11 +371,14 @@ const CARD_CLASS =
 const SELECTED_HOVER = "hover:[border-color:var(--edge)]";
 
 // A block differs from the version being edited (new, or any field changed).
+// A first programme has no such version (`baseDef` null): nothing is marked.
 const blockChanged = (baseDef, draft, slot, key) => {
+  if (!baseDef) return false;
   const at = (d) => d && d.blocks && d.blocks[slot] && d.blocks[slot][key];
   return JSON.stringify(at(baseDef) || null) !== JSON.stringify(at(draft) || null);
 };
 const cellChanged = (baseDef, draft, week, dow, slot) => {
+  if (!baseDef) return false;
   const at = (d) => (d && d.schedule && d.schedule[week] && d.schedule[week][dow] && d.schedule[week][dow][slot]) || null;
   return at(baseDef) !== at(draft);
 };
@@ -595,7 +603,7 @@ function WeekBoard({ ed, week, sel, onSelect, drag, onDragStart, onDragEnd }) {
 
 /** The existing block editor, for the one selected block. */
 function BlockEditor({ ed, slot, b, blocks }) {
-  const { draft, apply, applyRequired, blanks, setBlanks, pending, setPending, cat, takenIds } = ed;
+  const { draft, apply, applyRequired, blanks, setBlanks, pending, setPending, cat, takenIds, versionDefs } = ed;
   const bk = slot + "/" + b.key;
   const liveCount = blocks.filter((x) => !x.retired).length;
   const zones = (draft.hrZones || []).map((z) => [z.id, z.label || z.id]);
@@ -717,6 +725,16 @@ function BlockEditor({ ed, slot, b, blocks }) {
           {slotCountsAsCardio(slot) && (
             <div style={{ borderColor: T.border }} className="border-t mt-3 pt-2">
               <p style={{ color: T.textSecondary }} className="text-[11px] font-bold">Cardio target</p>
+              {canAddWatchFields(slot, b.cardio) && (
+                <p className="mt-1">
+                  <Btn
+                    title="Distance, duration, average and max heart rate, filled in from the watch or by hand"
+                    onClick={() => apply((d) => addWatchFields(d, slot, b.key, versionDefs, takenIds()))}
+                  >
+                    Add watch fields
+                  </Btn>
+                </p>
+              )}
               <div className="flex flex-wrap gap-2 mt-1">
                 <Field label="Duration (min)" narrow mono value={b.cardio.durationMin === undefined ? "" : b.cardio.durationMin} onChange={(v) => setCardio({ durationMin: v })} />
                 <Field label="Distance (km)" narrow mono value={b.cardio.distanceKm === undefined ? "" : b.cardio.distanceKm} onChange={(v) => setCardio({ distanceKm: v })} />
@@ -771,8 +789,215 @@ function Section({ title, children }) {
   );
 }
 
+/* ---------------- Phase 4b: daily checks, Program tab, start panel ---------- */
+
+const INPUT = { color: T.textPrimary, background: T.bg, borderColor: T.border };
+const INPUT_CLASS = "text-xs px-2 py-1 rounded-md border focus:outline-none focus-visible:ring-2";
+
+function Tick({ checked, onChange, children }) {
+  return (
+    <label style={{ color: T.textPrimary }} className="inline-flex items-center gap-1.5 text-xs">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} style={{ accentColor: T.accent }} />
+      {children}
+    </label>
+  );
+}
+
+/** The boxes themselves, used by the start panel and the workspace. `hint` = the client's own words about a daily scale. */
+function DailyCheckFields({ state, onChange, hint }) {
+  const set = (patch) => onChange({ ...state, ...patch });
+  const problems = Object.fromEntries(dailyCheckProblems(state));
+  const box = (key, label) => <Tick checked={state[key]} onChange={(on) => set({ [key]: on })}>{label}</Tick>;
+  return (
+    <div className="mt-1.5 space-y-1.5">
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5">{box("weight", "Weight")}{box("sleep", "Sleep")}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        {box("steps", "Steps")}
+        {state.steps && (
+          <input
+            type="text" inputMode="numeric" aria-label="Daily step target" placeholder="Daily target" value={state.stepsTarget}
+            onChange={(e) => set({ stepsTarget: e.target.value })}
+            style={{ ...INPUT, fontFamily: FONT_MONO, borderColor: problems.steps ? T.warn : T.border }} className={INPUT_CLASS + " w-28"}
+          />
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {box("energy", "Energy (1–5)")}
+        {box("pain", "Pain (1–5)")}
+        {state.pain && (
+          <input
+            type="text" aria-label="Name of the pain scale" placeholder="Name the client sees" value={state.painName}
+            onChange={(e) => set({ painName: e.target.value })}
+            style={{ ...INPUT, borderColor: problems.pain ? T.warn : T.border }} className={INPUT_CLASS + " w-56"}
+          />
+        )}
+      </div>
+      {hint && (
+        <p data-part="scale-hint" style={{ color: T.textSecondary }} className="text-[11px] whitespace-pre-wrap break-words">
+          The client would like to follow daily: {hint}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {box("alcohol", "Alcohol")}
+        {state.alcohol && (
+          <label style={{ color: T.textMuted }} className="inline-flex items-center gap-1.5 text-[11px]">
+            Chart line
+            <select value={state.alcoholLine || ""} onChange={(e) => set({ alcoholLine: Number(e.target.value) || null })} style={INPUT} className={INPUT_CLASS}>
+              <option value="">none</option>
+              <option value="14">14 units (men)</option>
+              <option value="7">7 units (women)</option>
+            </select>
+          </label>
+        )}
+      </div>
+      <p style={{ color: T.textMuted }} className="text-[11px]">Notes is always included.</p>
+      {Object.values(problems).map((text) => <p key={text} style={{ color: T.warn }} className="text-[11px]">✕ {text}</p>)}
+    </div>
+  );
+}
+
+function PanelTitle({ children }) {
+  return <p style={{ color: T.textSecondary }} className="text-[11px] font-bold uppercase tracking-wide">{children}</p>;
+}
+
+/**
+ * Daily checks of the draft. What is typed stays here until it can be used: a
+ * tick that is not filled in yet is left out of the draft and blocks Check.
+ */
+function DailyChecksPanel({ ed }) {
+  const { draft, apply, setBlanks } = ed;
+  const editable = useMemo(() => dailyChecksEditable(draft), [draft]);
+  const saved = readDailyChecks(draft);
+  const [state, setState] = useState(saved);
+  if (editable && !sameContent(usableChecks(state), usableChecks(saved))) setState(saved); // the draft was replaced
+  const change = (next) => {
+    setState(next);
+    setBlanks((b) => { const n = { ...b }; if (dailyCheckProblems(next).length) n.daily = true; else delete n.daily; return n; });
+    apply((d) => setDailyChecks(d, usableChecks(next)));
+  };
+  return (
+    <div data-part="daily-checks" style={PANEL} className={"mt-4 " + PANEL_CLASS}>
+      <PanelTitle>Daily checks</PanelTitle>
+      {editable
+        ? <DailyCheckFields state={state} onChange={change} />
+        : <p style={{ color: T.textMuted }} className="text-[11px] mt-1">Daily checks in this programme are edited by hand.</p>}
+    </div>
+  );
+}
+
+const asSaved = (text) => readProgramText(setProgramText({}, text));
+
+/** The coach's own text on the Program tab; the rest of the tab is generated from the draft. */
+function ProgramTextPanel({ ed }) {
+  const { draft, apply } = ed;
+  const generated = useMemo(() => programTabGenerated(draft), [draft]);
+  const saved = readProgramText(draft);
+  // The draft keeps whole paragraphs only; the box keeps what is being typed.
+  const [text, setText] = useState(saved);
+  if (generated && asSaved(text) !== saved) setText(saved);
+  return (
+    <div data-part="program-text" style={PANEL} className={"mt-4 " + PANEL_CLASS}>
+      <PanelTitle>Program tab</PanelTitle>
+      {generated ? (
+        <>
+          <label className="block mt-1">
+            <span style={{ color: T.textSecondary }} className="text-[11px] block mb-1">Goals and limits (the client sees this)</span>
+            <textarea
+              rows={5} value={text}
+              onChange={(e) => { const v = e.target.value; setText(v); apply((d) => setProgramText(d, v)); }}
+              style={INPUT} className={"w-full leading-relaxed " + INPUT_CLASS}
+            />
+          </label>
+          <p style={{ color: T.textSecondary }} className="text-[11px] mt-1">
+            Write the injury limits that matter for training here: publishing deletes the intake answers.
+          </p>
+          <p style={{ color: T.textMuted }} className="text-[11px] mt-0.5">Saved only in this browser until you publish or discard.</p>
+        </>
+      ) : (
+        <p style={{ color: T.textMuted }} className="text-[11px] mt-1">The Program tab in this programme is edited by hand.</p>
+      )}
+    </div>
+  );
+}
+
+/** The client's answers next to the week, while there are any. Plain text only. */
+function IntakeNotes({ intake }) {
+  if (!isSubmitted(intake)) return null;
+  const { days } = intakeStart(intake.answers, tomorrow());
+  return (
+    <div data-part="intake-notes" style={PANEL} className={"mb-3 " + PANEL_CLASS}>
+      {days.length > 0 && (
+        <p style={{ color: T.textPrimary }} className="text-xs mb-1">Can train: {days.map((d) => DOW_NAMES[d]).join(", ")}</p>
+      )}
+      <details>
+        <summary style={{ color: T.textSecondary }} className="text-xs font-semibold cursor-pointer">Intake answers</summary>
+        <Answers answers={intake.answers} />
+      </details>
+    </div>
+  );
+}
+
+/** Shown for a client without any programme: what the first one starts from. */
+function StartPanel({ intake, intakeError, onStart }) {
+  const submitted = isSubmitted(intake);
+  const [start] = useState(() => intakeStart(submitted ? intake.answers : null, tomorrow()));
+  const [slots, setSlots] = useState(start.slots);
+  const [checks, setChecks] = useState(start.checks || NO_CHECKS);
+  const [when, setWhen] = useState(start.when);
+  const blocked = !slots.length || dailyCheckProblems(checks).length > 0;
+  return (
+    <div data-part="start" className="mt-2 max-w-2xl">
+      {!submitted && (
+        <p style={{ color: intakeError ? T.warn : T.textSecondary }} className="text-xs">
+          {intakeError
+            ? `Could not load the intake: ${intakeError}. Nothing is ticked from it.`
+            : "There are no intake answers, so nothing is ticked."}
+        </p>
+      )}
+      <div data-part="start-slots" style={PANEL} className={"mt-2 " + PANEL_CLASS}>
+        <PanelTitle>Session types</PanelTitle>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5 mt-1.5">
+          {STANDARD_SLOTS.map((s) => (
+            <Tick key={s.id} checked={slots.includes(s.id)} onChange={(on) => setSlots(on ? [...slots, s.id] : slots.filter((x) => x !== s.id))}>
+              {s.label}
+            </Tick>
+          ))}
+        </div>
+        {start.otherSport && (
+          <p style={{ color: T.textSecondary }} className="text-[11px] mt-2 break-words">
+            Also asked for: {start.otherSport}. Add it as a custom slot in the editor.
+          </p>
+        )}
+      </div>
+      <div data-part="start-checks" style={PANEL} className={"mt-3 " + PANEL_CLASS}>
+        <PanelTitle>Daily checks</PanelTitle>
+        <DailyCheckFields state={checks} onChange={setChecks} hint={start.dailyScale} />
+        {start.wantsNutrition && (
+          <p style={{ color: T.textSecondary }} className="text-[11px] mt-1.5">Nutrition targets are not available here yet.</p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-end gap-3 mt-3">
+        <label className="block">
+          <span style={{ color: T.textSecondary }} className="text-[11px] block mb-1">Effective from</span>
+          <input type="date" value={when} onChange={(e) => setWhen(e.target.value)} style={{ ...INPUT, fontFamily: FONT_MONO }} className={INPUT_CLASS} />
+        </label>
+        <button
+          type="button"
+          disabled={blocked}
+          onClick={() => onStart({ slots, checks, when })}
+          style={{ background: T.accent, color: T.onAccent, opacity: blocked ? 0.5 : 1 }}
+          className="text-xs font-semibold px-4 py-1.5 rounded-lg focus:outline-none focus-visible:ring-2"
+        >
+          Start
+        </button>
+        {!slots.length && <p style={{ color: T.textMuted }} className="text-[11px] pb-1.5">Tick at least one session type.</p>}
+      </div>
+    </div>
+  );
+}
+
 function PublishPanel({ ed }) {
-  const { draft, apply, when, setWhen, changes, hasBlank, runCheck, result, busy, doPublish, published, notice, gate } = ed;
+  const { blanks, draft, apply, when, setWhen, changes, hasBlank, runCheck, result, busy, doPublish, published, notice, gate } = ed;
   let auto = null;
   try { auto = weekFor(when); } catch (e) { /* mid-edit */ }
   return (
@@ -825,10 +1050,13 @@ function PublishPanel({ ed }) {
         )}
       </div>
 
-      {hasBlank && (
+      {Object.keys(blanks).some((k) => k !== "daily") && (
         <p style={{ color: T.warn }} className="text-[11px] mt-2">
           ✕ A block label or exercise name is empty. Fill it in to check.
         </p>
+      )}
+      {blanks.daily && (
+        <p style={{ color: T.warn }} className="text-[11px] mt-2">✕ A daily check is ticked but not filled in.</p>
       )}
 
       {notice && <p style={{ color: T.warn }} className="text-[11px] mt-2">✕ {notice}</p>}
@@ -837,9 +1065,7 @@ function PublishPanel({ ed }) {
 
       {published && (
         <p style={{ color: published.ok ? T.good : T.warn }} className="text-[11px] mt-3 leading-relaxed">
-          {published.ok
-            ? `Published ${published.row.id}, effective ${published.row.effective_from}. The days above have been re-scored.`
-            : "✕ " + published.error}
+          {publishedText(published)}
         </p>
       )}
 
@@ -984,6 +1210,7 @@ function Workspace({ ed }) {
         <Library ed={ed} sel={sel} onSelect={setSel} onDragStart={onDragStart} onDragEnd={onDragEnd} />
 
         <div className="min-w-0">
+          <IntakeNotes intake={ed.intake} />
           <div data-part="board" style={PANEL} className={PANEL_CLASS}>
             <div className="flex items-center gap-2 mb-2">
               <p style={{ color: T.textSecondary }} className="text-[11px] font-bold uppercase tracking-wide">Week board</p>
@@ -1003,6 +1230,8 @@ function Workspace({ ed }) {
             )}
           </div>
           {selBlock && <BlockEditor key={sel.slot + "/" + sel.key} ed={ed} slot={sel.slot} b={selBlock} blocks={selGroup.blocks} />}
+          <DailyChecksPanel ed={ed} />
+          <ProgramTextPanel ed={ed} />
         </div>
 
         <PublishPanel ed={ed} />
@@ -1012,6 +1241,10 @@ function Workspace({ ed }) {
 }
 
 /**
+ * A client without any programme starts in StartPanel and then works in the same
+ * Workspace; that draft has no version behind it (`first`, baseId FIRST_BASE).
+ * Everyone else:
+ *
  * Edit fields of the existing blocks and exercises of the version in force,
  * then hand the result to the same preflight() → insertProgramVersion() path
  * as the paste Publisher. Two-step by construction, as there: Publish does not
@@ -1020,11 +1253,11 @@ function Workspace({ ed }) {
  * Retired blocks are shown greyed and read-only; history still resolves
  * against them.
  */
-export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublished, defaultOpen, defaultView, defaultSelected, intake }) {
+export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublished, defaultOpen, defaultView, defaultSelected, intake, intakeError }) {
   const [open, setOpen] = useState(Boolean(defaultOpen));
   const gate = useIntakeGate(person, intake);
-  const [session, setSession] = useState(null); // { draft, baseId, baseName, baseFrom } | { draft:null, reason }
-  const [when, setWhen] = useState(tomorrow);
+  const [session, setSession] = useState(null); // { draft, baseId, baseName, baseFrom, first?, startsLater? }
+  const [picked, setPicked] = useState(null); // the effective date, once chosen
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [published, setPublished] = useState(null);
@@ -1035,37 +1268,64 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
 
   // Derived on open so a collapsed panel costs nothing, and so the render
   // harness (defaultOpen) sees the same content a click would produce.
-  const current = open ? session || startDraft(programs, person.id, tomorrow()) : null;
+  const current = open ? session || openDraft(programs, person.id, tomorrow()) : null;
   const draft = current && current.draft;
+  const first = Boolean(current && current.first);
+  // For a version that has not started, its own date: the one a correction needs.
+  const when = picked !== null ? picked : current && current.startsLater ? String(current.baseFrom) : tomorrow();
   const tree = useMemo(() => (draft ? listEditable(draft) : []), [draft]);
   const cat = useMemo(() => (open ? catalogue(programs, person.id) : []), [open, programs, person.id]);
-  const takenIds = () => takenExerciseIds(programs, person.id, collectLoggedIds((logRows || []).map((r) => r && r.payload)));
+  const takenIds = () => new Set([
+    ...takenExerciseIds(programs, person.id, collectLoggedIds((logRows || []).map((r) => r && r.payload))),
+    ...dailyTasks(draft).map((t) => t.id),
+  ]);
+  const versionDefs = (programs || []).filter((r) => r.assigned_to === person.id && r.definition).map((r) => r.definition);
 
   // A draft saved by an earlier visit (localStorage; Coach has its own origin).
   const [storageTick, setStorageTick] = useState(0);
   const [promptDone, setPromptDone] = useState(false);
   const savedNow = useMemo(() => (open ? loadDraft(getStorage(), person.id) : null), [open, person.id, storageTick]);
-  const baseDef = current && draft ? ((programs || []).find((r) => r.id === current.baseId) || {}).definition : null;
-  const changes = useMemo(() => (draft && baseDef ? diffDefinitions(baseDef, draft) : []), [draft, baseDef]);
-  const promptSaved = open && !session && savedNow && current && draft && !promptDone;
+  const baseRow = current && draft && !first ? (programs || []).find((r) => r.id === current.baseId) : null;
+  const baseDef = baseRow ? baseRow.definition : null;
+  const changes = useMemo(() => (draft && (baseDef || first) ? diffDefinitions(baseDef, draft) : []), [draft, baseDef, first]);
+  const promptSaved = open && !session && savedNow && current && (draft || first) && !promptDone;
+  // Without any version, a draft made on one that has been deleted is a first draft again.
+  const canResume = promptSaved && (first || draftStatus(savedNow, current.baseId) === "resume");
+  const openFirst = (d) => setSession({ draft: d, baseId: FIRST_BASE, baseName: "First programme", baseFrom: null, first: true });
+  const start = ({ slots, checks, when: from }) => {
+    const id = familyId(person.name, programs);
+    openFirst(setDailyChecks(blankProgramme({ id, clientName: person.name, slots }), checks));
+    setPicked(from);
+  };
+  const resume = () => {
+    if (first) openFirst(savedNow.draft);
+    else setSession({ ...current, draft: savedNow.draft });
+    if (savedNow.when && savedNow.when >= tomorrow()) setPicked(savedNow.when);
+    setPromptDone(true);
+  };
 
   useEffect(() => {
     if (!session || !session.draft) return;
+    if (session.first) {
+      saveDraft(getStorage(), person.id, FIRST_BASE, session.draft, undefined, when);
+      setSavedAt(new Date());
+      return;
+    }
     const base = ((programs || []).find((r) => r.id === session.baseId) || {}).definition;
     if (!base) return;
     if (diffDefinitions(base, session.draft).length) {
-      saveDraft(getStorage(), person.id, session.baseId, session.draft);
+      saveDraft(getStorage(), person.id, session.baseId, session.draft, undefined, session.startsLater ? when : undefined);
       setSavedAt(new Date());
     } else {
       clearDraft(getStorage(), person.id);
       setSavedAt(null);
     }
-  }, [session]);
+  }, [session, when]);
 
   const begin = () => {
     setSession(null);
     setPromptDone(false);
-    setWhen(tomorrow());
+    setPicked(null);
     setResult(null);
     setPublished(null);
     setBlanks({});
@@ -1081,7 +1341,7 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
     setPublished(null);
     setPending(null);
     try {
-      setSession({ ...current, draft: fn(current.draft) });
+      setSession({ ...current, draft: editDraft(current.draft, fn) });
       setNotice(null);
     } catch (e) {
       setNotice(e.message);
@@ -1093,7 +1353,7 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
     setResult(null);
     setPublished(null);
     setBlanks((b) => { const n = { ...b }; if (empty) n[key] = true; else delete n[key]; return n; });
-    if (!empty) setSession({ ...current, draft: fn(current.draft) });
+    if (!empty) setSession({ ...current, draft: editDraft(current.draft, fn) });
   };
   const hasBlank = Object.keys(blanks).length > 0;
 
@@ -1115,7 +1375,7 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
     }
     const r = await insertProgramVersion(result.row);
     setBusy(false);
-    setPublished(r);
+    setPublished({ ...r, first });
     if (r.ok) {
       clearDraft(getStorage(), person.id);
       setStorageTick((n) => n + 1);
@@ -1123,7 +1383,7 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
       setSession(null);
       if (onPublished) onPublished();
     }
-  }, [result, onPublished, person.id, gate.blocked, gate.seenAt]);
+  }, [result, onPublished, person.id, gate.blocked, gate.seenAt, first]);
 
   if (!open) {
     return (
@@ -1139,15 +1399,15 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
 
   const ed = {
     draft, tree, cat, when, apply, applyRequired, blanks, setBlanks, pending, setPending, notice, changes, hasBlank,
-    runCheck, result, busy, doPublish, published, takenIds, current, savedAt, person, defaultView, defaultSelected, baseDef, gate,
-    setWhen: (v) => { setResult(null); setPublished(null); setWhen(v); },
+    runCheck, result, busy, doPublish, published, takenIds, current, savedAt, person, defaultView, defaultSelected, baseDef, gate, intake, versionDefs,
+    setWhen: (v) => { setResult(null); setPublished(null); setPicked(v); },
   };
 
   return (
     <div style={{ background: T.card, borderColor: T.border }} className="rounded-2xl border px-3 py-2 mt-2">
       <div className="flex items-baseline justify-between gap-3">
         <p style={{ fontFamily: FONT_DISPLAY, color: T.textPrimary }} className="text-sm font-bold">
-          Edit programme · {person.name}
+          {first ? `First programme for ${person.name}` : `Edit programme · ${person.name}`}
         </p>
         <button
           onClick={() => { setOpen(false); setSession(null); setResult(null); setBlanks({}); setNotice(null); setPending(null); }}
@@ -1158,13 +1418,19 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
         </button>
       </div>
 
-      {!draft ? (
+      {!draft && !first ? (
         <p style={{ color: T.warn }} className="text-[11px] mt-2">{current.reason}</p>
       ) : (
         <>
           <p style={{ color: T.textMuted }} className="text-[11px] mt-0.5 leading-snug">
-            Based on: {current.baseName} (in force from {String(current.baseFrom)}).{" "}
-            <strong style={{ color: T.textSecondary }}>Publishing changes {person.name}'s app.</strong>{" "}
+            {first ? (
+              <strong style={{ color: T.textSecondary }}>{firstProgrammeNote(person.name)}</strong>
+            ) : (
+              <>
+                Based on: {current.baseName} ({current.startsLater ? "Starts" : "in force from"} {String(current.baseFrom)}).{" "}
+                <strong style={{ color: T.textSecondary }}>Publishing changes {person.name}'s app.</strong>
+              </>
+            )}{" "}
             <button
               type="button"
               onClick={() => setShowInfo((v) => !v)}
@@ -1179,21 +1445,25 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
           </p>
           {showInfo && (
             <p style={{ color: T.textMuted }} className="text-[11px] mt-1 leading-relaxed">
-              Edits the weekly schedule, blocks, exercises, cardio targets and heart-rate zones; testing and daily sections
-              carry over unchanged. Exercise IDs cannot be changed, and history is kept when an exercise is removed or a
-              block retired.
+              Edits the weekly schedule, blocks, exercises, cardio targets and heart-rate zones, and the daily checks and
+              Program tab text when they were made here; testing and anything written by hand carry over unchanged.
+              Exercise IDs cannot be changed, and history is kept when an exercise is removed or a block retired.
+              {baseRow && canDeleteVersion(baseRow) && (
+                <> This version has not started yet. To change it from the same date: edit here, delete the version in
+                Versions, then come back and resume the draft.</>
+              )}
             </p>
           )}
 
           {promptSaved ? (
             <div style={{ borderColor: T.warn }} className="rounded-lg border px-3 py-2 mt-3">
-              {draftStatus(savedNow, current.baseId) === "resume" ? (
+              {canResume ? (
                 <>
                   <p style={{ color: T.textPrimary }} className="text-[11px]">
-                    A saved draft from {String(savedNow.savedAt).slice(0, 16).replace("T", " ")} is available for this version.
+                    A saved draft from {String(savedNow.savedAt).slice(0, 16).replace("T", " ")} is available{first ? "" : " for this version"}.
                   </p>
                   <div className="flex gap-2 mt-2">
-                    <Btn onClick={() => { setSession({ ...current, draft: savedNow.draft }); setPromptDone(true); }}>Resume draft</Btn>
+                    <Btn onClick={resume}>Resume draft</Btn>
                     <Btn warn onClick={() => { clearDraft(getStorage(), person.id); setStorageTick((n) => n + 1); setPromptDone(true); }}>Discard</Btn>
                   </div>
                 </>
@@ -1209,10 +1479,12 @@ export function ProgrammeEditor({ person, programs, logRows, ownerId, onPublishe
                 </>
               )}
             </div>
+          ) : draft ? (
+            <Workspace ed={ed} />
+          ) : published && published.ok ? (
+            <p style={{ color: T.good }} className="text-[11px] mt-3">{publishedText(published)}</p>
           ) : (
-            <>
-              <Workspace ed={ed} />
-            </>
+            <StartPanel key={(intake && intake.submitted_at) || ""} intake={intake} intakeError={intakeError} onStart={start} />
           )}
         </>
       )}
