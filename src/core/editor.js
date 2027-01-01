@@ -10,10 +10,14 @@
 // (3c): the weekly schedule, picker labels, a change list, and draft storage.
 // (Phase 6): add a slot from the standard catalogue (or a custom one), cardio-type
 // helpers. A slot is never renamed or removed.
+// (Step 10 Phase 4b): watch result fields, a version that starts later, and the
+// daily checks and Program tab in the change list. What a FIRST programme needs
+// is in first-programme.js.
 // Blocks are never deleted: a retired block stays in `blocks` so history resolves.
 
-import { resolveForDate, STANDARD_SLOTS, NON_CARDIO_SLOTS, KNOWN_SPORTS } from "./program-schema.js";
+import { resolveForDate, slotMetaFor, STANDARD_SLOTS, NON_CARDIO_SLOTS, KNOWN_SPORTS, SKI_BLOCKS } from "./program-schema.js";
 import { getISOWeek } from "./dates.js";
+import { consentState } from "./consent.js";
 
 export const BLOCK_FIELDS = ["label", "subtitle", "gentlerNote", "noGym"];
 export const EXERCISE_FIELDS = [
@@ -25,13 +29,29 @@ const NUMERIC = ["sets", "pctMin", "pctMax"];
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
+const sortKeys = (v) => {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])]));
+};
+
+/**
+ * Equal by content. Postgres `jsonb` reorders object keys, so a definition read
+ * back from the database never equals the one sent when compared as plain JSON
+ * text. Array order counts.
+ */
+export const sameContent = (a, b) =>
+  JSON.stringify(sortKeys(a === undefined ? null : a)) === JSON.stringify(sortKeys(b === undefined ? null : b));
+
 export const CARDIO_FIELDS = ["durationMin", "distanceKm", "zoneAvg", "zoneMax", "pace", "note", "durationTaskId", "distanceTaskId", "hrAvgTaskId", "hrMaxTaskId"];
 const CARDIO_NUMERIC = ["durationMin", "distanceKm"];
 const NEW_EXERCISE_TYPES = ["exercise", "number"];
 
-/** lowercase, a–z 0–9 and "-", no leading/trailing/double dashes, max 32 chars */
+/** lowercase, marks folded (ä → a), a–z 0–9 and "-", no leading/trailing/double dashes, max 32 chars */
 export function slugify(text) {
   return String(text === null || text === undefined ? "" : text)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
@@ -39,7 +59,8 @@ export function slugify(text) {
     .replace(/-+$/g, "");
 }
 
-function uniqueSlug(base, taken) {
+/** `base`, or `base-2`, `base-3`, … — the first one not in `taken`. */
+export function uniqueSlug(base, taken) {
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) {
     const suffix = "-" + n;
@@ -77,6 +98,26 @@ export function startDraft(rows, personId, date) {
     baseId: base.id,
     baseName: base.name,
     baseFrom: base.effective_from,
+  };
+}
+
+/**
+ * What the editor opens on `date`. The version in force, exactly as startDraft
+ * gives it. When nothing is in force yet but the client has a version, the
+ * newest one, marked `startsLater`. Without any version, `first: true`.
+ */
+export function openDraft(rows, personId, date) {
+  const inForce = startDraft(rows, personId, date);
+  if (inForce.draft) return inForce;
+  if (!(rows || []).some((r) => r && r.assigned_to === personId)) return { ...inForce, first: true };
+  const newest = versionsOf(rows, personId).at(-1);
+  if (!newest) return inForce;
+  return {
+    draft: clone(newest.definition),
+    baseId: newest.id,
+    baseName: newest.name,
+    baseFrom: newest.effective_from,
+    startsLater: true,
   };
 }
 
@@ -319,20 +360,21 @@ export function standardSlotSpec(id) {
   return { id: s.id, label: s.label, color: s.color };
 }
 
-/** Every task id in a definition: block exercises, daily tasks (and byDayType variants), mobility, testing. */
-function taskIdsIn(def) {
-  const ids = new Set();
-  const add = (t) => t && typeof t.id === "string" && ids.add(t.id);
-  eachExercise(def, add);
-  const daily = Array.isArray(def && def.daily) ? def.daily : [];
-  daily.forEach((sec) => {
-    ((sec && sec.tasks) || []).forEach(add);
-    Object.values((sec && sec.byDayType) || {}).forEach((v) => ((v && v.tasks) || []).forEach(add));
-  });
-  (Array.isArray(def && def.mobility) ? def.mobility : []).forEach(add);
+/** Every daily task of a definition, byDayType variants included. */
+export function dailyTasks(def) {
+  return (Array.isArray(def && def.daily) ? def.daily : []).flatMap((sec) => [
+    ...((sec && sec.tasks) || []),
+    ...Object.values((sec && sec.byDayType) || {}).flatMap((v) => (v && v.tasks) || []),
+  ]);
+}
+
+/** Every task in a definition: block exercises, daily tasks, mobility, testing. */
+function tasksIn(def) {
+  const out = [];
+  eachExercise(def, (e) => out.push(e));
   const tests = def && def.testing && Array.isArray(def.testing.items) ? def.testing.items : [];
-  tests.forEach((it) => ((it && it.tasks) || []).forEach(add));
-  return ids;
+  out.push(...dailyTasks(def), ...(Array.isArray(def && def.mobility) ? def.mobility : []), ...tests.flatMap((it) => (it && it.tasks) || []));
+  return out.filter((t) => t && typeof t.id === "string");
 }
 
 /**
@@ -349,7 +391,7 @@ export function addStandardSlot(def, id) {
   const out = addSlot(def, standardSlotSpec(id));
   const template = STANDARD_SLOTS.find((x) => x.id === id).blocks;
   if (!template || typeof template !== "object") return out;
-  const existing = taskIdsIn(def);
+  const existing = new Set(tasksIn(def).map((t) => t.id));
   for (const b of Object.values(template)) {
     for (const e of b.exercises || []) {
       if (existing.has(e.id)) {
@@ -434,6 +476,49 @@ export function setBlockCardio(def, slot, key, patch) {
   if (Object.keys(cardio).length) block.cardio = cardio;
   else delete block.cardio;
   return out;
+}
+
+const RESULT_LINKS = ["durationTaskId", "distanceTaskId", "hrAvgTaskId", "hrMaxTaskId"];
+
+/** May "Add watch fields" be offered: a cardio slot whose block links no result field yet. */
+export function canAddWatchFields(slot, cardio) {
+  return slotCountsAsCardio(slot) && !RESULT_LINKS.some((f) => cardio && cardio[f]);
+}
+
+/**
+ * Distance, duration, average and max heart rate for a cardio block, as the Ski
+ * template has them: the same names, units and texts, ids `<slot>-dist` and so
+ * on, linked in `block.cardio`. Blocks of one slot share the ids. A block with
+ * nothing to tick first gets an exercise named after itself, because the four
+ * are result fields and never ticks.
+ *
+ * `otherDefs` are this client's versions. Ids are permanent, so one that is
+ * already used under another name or type, there or in the draft, throws.
+ */
+export function addWatchFields(def, slot, blockKey, otherDefs, takenIds) {
+  const { block } = locate(def, slot, blockKey);
+  if (!canAddWatchFields(slot, block.cardio)) throw new Error(`${slot}/${blockKey} cannot get watch fields: it is not a cardio session, or it has them already`);
+  const ski = SKI_BLOCKS["xc-classic"];
+  const own = (id) => id.replace(/^ski-/, slot + "-");
+  const linked = new Set(Object.values(ski.cardio));
+  const fields = ski.exercises.filter((e) => linked.has(e.id)).map((e) => ({ ...e, id: own(e.id) }));
+  const links = Object.fromEntries(Object.entries(ski.cardio).map(([k, id]) => [k, own(id)]));
+
+  const wanted = new Map(fields.map((f) => [f.id, f]));
+  for (const t of [def, ...(otherDefs || [])].flatMap(tasksIn)) {
+    const f = wanted.get(t.id);
+    if (f && (t.name !== f.name || t.type !== f.type)) {
+      throw new Error(`Watch fields not added: the id ${t.id} already belongs to "${t.name}" in this client's programme, and ids are permanent. Nothing was changed.`);
+    }
+  }
+
+  const isSession = (e) => e && e.type !== "number" && e.type !== "notes";
+  const withSession = (block.exercises || []).some(isSession)
+    ? clone(def)
+    : addNewExercise(def, slot, blockKey, { name: block.label }, new Set([...(takenIds || []), ...wanted.keys()]));
+  const target = locate(withSession, slot, blockKey).block;
+  fields.forEach((f) => { if (!target.exercises.some((e) => e.id === f.id)) target.exercises.push(f); });
+  return setBlockCardio(withSession, slot, blockKey, links);
 }
 
 /** One zone table per client, % of max HR (decided 28 Sep 2026). */
@@ -615,7 +700,7 @@ export function setOptionLabel(def, slot, key, label) {
 /* ---------------------------------- 3c: diff -------------------------------- */
 
 const show = (v) => (v === undefined || v === null || v === "" ? "—" : typeof v === "string" ? `"${v}"` : JSON.stringify(v));
-const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+const same = sameContent;
 const CARDIO_LABEL = {
   durationMin: ["duration", " min"], distanceKm: ["distance", " km"], zoneAvg: ["avg zone", ""], zoneMax: ["max zone", ""],
   pace: ["pace", ""], note: ["note", ""], durationTaskId: ["duration field", ""],
@@ -670,13 +755,50 @@ function movedIds(baseIds, draftIds) {
   return common.filter((id) => !keep.has(id));
 }
 
+/** The daily checks by the names the coach ticks. The pain scale's own name may be a health detail. */
+const DAILY_LABELS = {
+  "chk-weigh": "Weight", "chk-sleep": "Sleep", "chk-walk": "Steps", "chk-energy": "Energy",
+  "chk-pain": "Pain", "chk-alcohol": "Alcohol", "chk-notes": "Notes",
+};
+
+function dailyLines(base, draft) {
+  // A check is its task plus what `tracking` says about it.
+  const read = (def) => {
+    const tracked = Object.values((def && def.tracking) || {}).filter(Array.isArray).flat();
+    return new Map(dailyTasks(def).filter((t) => t && t.id).map((t) => [t.id, [t, tracked.filter((m) => m && (m.id === t.id || m.id === t.countId))]]));
+  };
+  const a = read(base), b = read(draft);
+  const line = (word, ids) => (ids.length ? [`Daily checks: ${word} ${ids.map((id) => DAILY_LABELS[id] || id).join(", ")}`] : []);
+  return [
+    ...line("added", [...b.keys()].filter((id) => !a.has(id))),
+    ...line("removed", [...a.keys()].filter((id) => !b.has(id))),
+    ...line("changed", [...b.keys()].filter((id) => a.has(id) && !same(a.get(id), b.get(id)))),
+  ];
+}
+
+/** Title of the Program tab card that holds the coach's own text. */
+export const GOALS_TITLE = "Goals and limits";
+
+/** The coach's text on the Program tab, one line per paragraph; "" when there is none. */
+export function readProgramText(def) {
+  const card = Array.isArray(def && def.programView) ? def.programView[0] : null;
+  if (!card || card.title !== GOALS_TITLE || !Array.isArray(card.body)) return "";
+  return card.body.map((p) => (p && typeof p.text === "string" ? p.text : "")).filter(Boolean).join("\n");
+}
+
 /**
- * The plain list the coach reads before publishing. Order: schedule, blocks,
- * exercises, cardio, labels. Nothing is listed for what did not change.
+ * The plain list the coach reads before publishing. Order: session types,
+ * schedule, blocks, exercises, cardio, labels, daily checks, Program tab text.
+ * Nothing is listed for what did not change. The Program tab text and the pain
+ * scale's name can be health details, so only the fact of a change is listed.
  */
 export function diffDefinitions(base, draft) {
   const b0 = base || {}, d0 = draft || {};
-  const lines = scheduleLines(b0, d0);
+  const hadSlots = new Set(b0.slots || []);
+  const lines = [
+    ...(d0.slots || []).filter((s) => !hadSlots.has(s)).map((s) => `Session type added: ${slotMetaFor(d0, s).label}`),
+    ...scheduleLines(b0, d0),
+  ];
   const blockLines = [], exLines = [], cardioLines = [], labelLines = [];
   const slots = [...new Set([...(b0.slots || []), ...(d0.slots || [])])];
   for (const slot of slots) {
@@ -726,7 +848,8 @@ export function diffDefinitions(base, draft) {
   }
   if (!same(b0.hrZones, d0.hrZones)) cardioLines.push("Zones changed");
   if (!same(b0.cardioTypes, d0.cardioTypes)) cardioLines.push("Cardio types changed");
-  return [...lines, ...blockLines, ...exLines, ...cardioLines, ...labelLines];
+  const textLines = readProgramText(b0) === readProgramText(d0) ? [] : ["Program tab text changed"];
+  return [...lines, ...blockLines, ...exLines, ...cardioLines, ...labelLines, ...dailyLines(b0, d0), ...textLines];
 }
 
 /* ------------------------------ 3c: saved drafts ---------------------------- */
@@ -736,16 +859,17 @@ export function diffDefinitions(base, draft) {
 
 export const draftKey = (personId) => `coachDraft_${personId}`;
 
-export function saveDraft(storage, personId, baseId, draft, now) {
+/** `when` is the chosen effective date, kept only for a programme that has not started. */
+export function saveDraft(storage, personId, baseId, draft, now, when) {
   try {
-    storage.setItem(draftKey(personId), JSON.stringify({ baseId, savedAt: now || new Date().toISOString(), draft }));
+    storage.setItem(draftKey(personId), JSON.stringify({ baseId, savedAt: now || new Date().toISOString(), when, draft }));
     return true;
   } catch (e) {
     return false;
   }
 }
 
-/** @returns {{ baseId, savedAt, draft } | null} */
+/** @returns {{ baseId, savedAt, when?, draft } | null} */
 export function loadDraft(storage, personId) {
   try {
     const raw = storage.getItem(draftKey(personId));
@@ -769,4 +893,31 @@ export function clearDraft(storage, personId) {
 /** "resume" if the saved draft was made on the version now in force, else "stale" (someone published meanwhile). */
 export function draftStatus(saved, currentBaseId) {
   return saved && saved.baseId === currentBaseId ? "resume" : "stale";
+}
+
+/**
+ * Removes the drafts that must not stay in this browser, because a draft can
+ * hold injury details: those of anyone no longer on the roster, and of a client
+ * whose C1 consent has ended. `data` is what loadAll returned. After a failed
+ * load, or a failed read of the consents, nothing is removed; nor for a client
+ * who has only paused sharing.
+ */
+export function pruneDrafts(storage, data) {
+  if (!data || !data.ok || !data.consents || data.consents.error) return;
+  const ended = (id) => {
+    const c = consentState(data.consents.byUser[id]);
+    return c.C1 === "none" && Boolean(c.detail.C1.ended_at);
+  };
+  try {
+    const prefix = draftKey("");
+    const ids = Array.from({ length: storage.length }, (_, i) => storage.key(i))
+      .filter((k) => k && k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length));
+    ids.forEach((id) => {
+      const p = (data.roster || []).find((x) => x.id === id);
+      if (!p || (!p.isSelf && ended(id))) clearDraft(storage, id);
+    });
+  } catch (e) {
+    /* no storage */
+  }
 }

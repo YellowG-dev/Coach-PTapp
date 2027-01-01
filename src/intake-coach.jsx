@@ -18,7 +18,7 @@ export function inviteMessage(lang, { name, email, intake_url }) {
     : `Hi ${name}! Here is the link to your intake: ${intake_url}\nSign in with ${email} and you will get a code by email.\nIt takes about 10 minutes. – Juha`;
 }
 
-const isSubmitted = (row) => Boolean(row && row.submitted_at && !row.closed_at);
+export const isSubmitted = (row) => Boolean(row && row.submitted_at && !row.closed_at);
 
 /* ------------------------------ publish warning --------------------------- */
 
@@ -238,7 +238,7 @@ export function IntakeCard({ person, row, error, invite, onChanged }) {
   );
 }
 
-function Answers({ answers }) {
+export function Answers({ answers }) {
   const rows = reviewRows(answers, "en");
   return INTAKE_SECTIONS.map((s) => (
     <div key={s.id} className="mt-3">

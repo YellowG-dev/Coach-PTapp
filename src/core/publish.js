@@ -20,6 +20,7 @@
 
 import { validateProgramEdit, collectLoggedIds } from "./validate-program.js";
 import { validate as validateSchema } from "./program-schema.js";
+import { firstProgrammeProblems, firstProgrammeWarnings } from "./first-programme.js";
 
 // Deliberately no Supabase import. Everything here is a pure decision about a
 // pasted string, so verify-publish.mjs runs with no node_modules installed,
@@ -218,6 +219,13 @@ export function preflight({ person, text, effectiveFrom, existingRows, logRows, 
     .slice()
     .sort((a, b) => (String(a.effective_from) < String(b.effective_from) ? -1 : 1));
   const inForce = mine.length ? mine[mine.length - 1] : null;
+
+  // A first programme must have something in it (Step 10 Phase 4b). Only here:
+  // for a client who already trains, an empty week can be meant.
+  if (!mine.length) {
+    blocking.push(...firstProgrammeProblems(parsed.definition));
+    warnings.push(...firstProgrammeWarnings(parsed.definition));
+  }
 
   if (ISO_DATE.test(String(effectiveFrom || ""))) {
     if (mine.some((r) => String(r.effective_from) === effectiveFrom)) {
