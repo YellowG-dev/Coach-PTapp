@@ -117,7 +117,7 @@ export function trendRowsFor(ctx) {
     return (v && v.definition) || NO_PROGRAM_STUB;
   };
   const todayKey = dateKey(ctx.today);
-  return buildHistoryRows(log, overrides, resolver).filter((r) => r.date !== todayKey);
+  return buildHistoryRows(log, overrides, resolver, { scoreLog: log }).filter((r) => r.date !== todayKey);
 }
 
 /**

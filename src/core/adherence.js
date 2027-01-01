@@ -17,7 +17,7 @@
 //
 // Anything resembling a completion rule below is a bug.
 
-import { buildHistoryRows } from "./engine.js";
+import { buildHistoryRows, dateKey } from "./engine.js";
 
 /* ----------------------------- Row reshaping ----------------------------- */
 
@@ -117,9 +117,11 @@ export function resolveVersion(versions, dayStr) {
  * One person's days, scored.
  *
  * Days are grouped by the program version in force and each group is handed
- * to `buildHistoryRows()` whole, because that function takes one program for
- * the whole log it is given. Grouping — rather than calling it once per day —
+ * to `buildHistoryRows()` whole. Grouping — rather than calling it once per day —
  * keeps the engine doing what it was written to do.
+ *
+ * Every call also gets the person's FULL log as `scoreLog`: a break (break-rule.js)
+ * that began under the previous version must still hold under this one.
  *
  * Returns { days, unscored, versionsUsed }. A day lands in `unscored` when no
  * program covers it; it is never given a 0% it did not earn.
@@ -141,9 +143,13 @@ export function buildPersonAdherence(logRows, overrideRows, versions) {
     groups.get(version.rowId).log[dayStr] = log[dayStr];
   });
 
+  const programOn = (date) => {
+    const v = resolveVersion(versions, dateKey(date));
+    return v ? v.definition : null;
+  };
   const days = [];
   groups.forEach(({ version, log: groupLog }) => {
-    const rows = buildHistoryRows(groupLog, overrides, version.definition);
+    const rows = buildHistoryRows(groupLog, overrides, programOn, { scoreLog: log });
     rows.forEach((row) => {
       days.push({
         date: row.date,

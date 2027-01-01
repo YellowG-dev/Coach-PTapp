@@ -39,6 +39,8 @@ check("3 without a break: caution until a 2", { "01": 3, "02": "-", "03": 2 }, {
 check("3 then 4", { "01": 3, "02": 4 }, { "02": "break" });
 check("3 with a yes counts as 4", { "01": "3 yes" }, { "01": "break", "03": "break" });
 check("2 with a yes does not", { "01": "2 yes" }, { "01": "none" });
+check("4, 2, then a 3 on the first possible day releases nothing", { "01": 4, "02": 2, "04": 3 }, { "03": "break", "04": "break", "06": "break" });
+check("4, 2, then a day without a score opens on time", { "01": 4, "02": 2, "04": "-" }, { "04": "ease" });
 check("no logs at all", {}, { "01": "none" });
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

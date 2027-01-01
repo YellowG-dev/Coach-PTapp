@@ -11,7 +11,8 @@
 // the schedule from resolveSchedule (core/engine.js) against the programme
 // version in force on that day (resolveForDate). This file only arranges them.
 
-import { resolveSchedule } from "./engine.js";
+import { resolveSchedule, buildSections, breakStatesFor } from "./engine.js";
+import { shownBreak } from "./break-rule.js";
 import { weeklyCardioMinutes } from "./cardio.js";
 import { shapeDay, labelFor } from "./shape.js";
 import { indexByDay } from "./adherence.js";
@@ -189,6 +190,20 @@ function buildDay(date, env, pctByDay, todayKey) {
   const rate = {};
   (shaped ? shaped.ratings : []).forEach((r) => (rate[r.id] = r.value));
 
+  // ---- on a break (break-rule.js): what the client's app pauses that day.
+  // Worked out from every logged score, and from the same sections as the app.
+  const paused = { slots: new Set(), ids: new Set() };
+  if (def && info) {
+    const state = breakStatesFor([key], env.logIdx, (d) => (resolveForDate(env.versions, d) || {}).definition || null)[key];
+    const { phase } = shownBreak(state, key, todayKey);
+    if (phase !== "none") {
+      for (const sec of buildSections(date, { weekType, overrides: env.ovIdx, record: rec, breakPhase: phase }, def)) {
+        if (sec.paused) paused.slots.add(sec.key);
+        sec.tasks.forEach((t) => t.paused && paused.ids.add(t.id));
+      }
+    }
+  }
+
   // ---- session
   const blocks = [];
   const cleared = [];
@@ -199,7 +214,7 @@ function buildDay(date, env, pctByDay, todayKey) {
       if (value) {
         const b = blocksFor(def, slot)[value];
         const label = (b && b.label) || value;
-        blocks.push({ slot, value, label, short: shortLabel(label), color: slotMetaFor(def, slot).color, cat: (b && b.cat) || slot, block: b || null });
+        blocks.push({ slot, value, label, short: shortLabel(label), color: slotMetaFor(def, slot).color, cat: (b && b.cat) || slot, block: b || null, onBreak: paused.slots.has(slot) });
       } else if (info.moved[slot] && !info.skip && base[slot]) {
         const b = blocksFor(def, slot)[base[slot]];
         cleared.push({ slot, label: shortLabel((b && b.label) || base[slot]) });
@@ -213,15 +228,19 @@ function buildDay(date, env, pctByDay, todayKey) {
   let session;
   if (skip) session = { kind: "cleared", text: "Cleared", full: "Cleared", color: null };
   else if (blocks.length || extras.length) {
-    const parts = [...blocks.map((b) => b.short), ...extras];
-    session = { kind: "session", text: parts.join(" + "), full: [...blocks.map((b) => b.label), ...extras].join(" + "), color: blocks.length ? blocks[0].color : null };
+    const said = (b, name) => (b.onBreak ? `${name} (on a break)` : name);
+    const parts = [...blocks.map((b) => said(b, b.short)), ...extras];
+    session = { kind: "session", text: parts.join(" + "), full: [...blocks.map((b) => said(b, b.label)), ...extras].join(" + "), color: blocks.length ? blocks[0].color : null };
   } else session = { kind: "none", text: def ? "No session" : "No programme", full: def ? "No session" : "No programme", color: null };
 
   // ---- strength exercises: planned from the version in force, logged from the log
   const strengthBlocks = blocks.filter((b) => b.cat === "strength" && b.block);
-  const plannedList = strengthBlocks.flatMap((b) => (b.block.exercises || []).filter((e) => !e.type || e.type === "exercise").map((e) => ({ id: e.id, name: e.name })));
+  const listed = strengthBlocks.flatMap((b) => (b.block.exercises || []).filter((e) => !e.type || e.type === "exercise").map((e) => ({ id: e.id, name: e.name })));
   const byId = {};
   (shaped ? shaped.exercises : []).forEach((e) => (byId[e.id] = e));
+  // An exercise on a break is neither planned nor missed, unless sets were logged.
+  const onBreak = listed.filter((p) => paused.ids.has(p.id) && !(byId[p.id] && loggedSets(byId[p.id]).length));
+  const plannedList = listed.filter((p) => !onBreak.includes(p));
   const strength = strengthBlocks.length
     ? (() => {
         const logged = plannedList.filter((p) => byId[p.id] && loggedSets(byId[p.id]).length);
@@ -230,7 +249,7 @@ function buildDay(date, env, pctByDay, todayKey) {
         const ticked = plannedList.filter((p) => !loggedIds.has(p.id) && done[p.id]);
         const tickedIds = new Set(ticked.map((p) => p.id));
         const notDone = rec ? plannedList.filter((p) => !loggedIds.has(p.id) && !tickedIds.has(p.id)) : [];
-        return { planned: plannedList.length, logged: logged.length, ticked: ticked.map((p) => p.name), notDone: notDone.map((p) => p.name) };
+        return { planned: plannedList.length, logged: logged.length, ticked: ticked.map((p) => p.name), notDone: notDone.map((p) => p.name), onBreak: onBreak.map((p) => p.name) };
       })()
     : null;
 
@@ -255,7 +274,8 @@ function buildDay(date, env, pctByDay, todayKey) {
   const kcal = meas["nut-cal"] ?? null;
   const protein = meas["nut-pro"] ?? null;
   // a day nobody opened has no "logged of planned" yet; that is missing, not 0
-  const exercises = strength && rec ? { logged: strength.logged, planned: strength.planned } : null;
+  const allOnBreak = Boolean(strength && !strength.planned && strength.onBreak.length);
+  const exercises = strength && rec && !allOnBreak ? { logged: strength.logged, planned: strength.planned } : null;
 
   const sc = pctByDay ? pctByDay[key] || null : null;
   return {
@@ -446,7 +466,12 @@ export function dayDetail({ day, logRows, overrideRows, programRows, names, pctB
   const subtitle = d.skip
     ? null
     : s
-    ? `${s.logged} of ${s.planned} exercises logged${s.ticked.length ? ` · ${s.ticked.length} ticked without sets` : ""}${s.notDone.length ? ` · ${s.notDone.length} not done` : ""}`
+    ? [
+        s.planned || !s.onBreak.length ? `${s.logged} of ${s.planned} exercises logged` : null,
+        s.ticked.length ? `${s.ticked.length} ticked without sets` : null,
+        s.notDone.length ? `${s.notDone.length} not done` : null,
+        s.onBreak.length ? `${s.onBreak.length} on a break` : null,
+      ].filter(Boolean).join(" · ")
     : rows.length
     ? `${rows.length} exercise${rows.length === 1 ? "" : "s"} logged`
     : null;
@@ -464,6 +489,7 @@ export function dayDetail({ day, logRows, overrideRows, programRows, names, pctB
     rows,
     ticked: s ? s.ticked : [],
     notDone: s ? s.notDone : [],
+    onBreak: s ? s.onBreak : [],
     checks,
     kneeMax,
     prevWeigh: prevWeigh ? { ...prevWeigh, diff: round2(d.weigh - prevWeigh.value) } : null,
