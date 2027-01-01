@@ -1,8 +1,8 @@
 # Break rule — sessions pause by a daily score
 
 Written 1 Jan 2027 in chat. Rule decided by John the same day (Track W in the
-workplan). Status: **ready to run once Coach PR #55 is merged.** Both change
-Coach, so they must not run side by side.
+workplan). Status: **ready to run after the live test of Phase 4b** (Coach
+#55, merged 1 Jan), so that a fix found there does not collide with this build.
 
 ## Repos
 
@@ -122,6 +122,17 @@ Copies of the shared files, `scoreLog` in `adherence.js`, and the same full log 
 instead of missed. The editor passes `breakRule` through untouched, and retiring a
 block the rule names must give a readable error at Check, not a crash.
 
+### 5b. Step target: free to change (John, 1 Jan 2027)
+
+Small Coach fix in the same build. `validate-program.js` compares task names to
+catch a reused id, and the step target is part of the name. So once a client has
+logged steps, 8,000 → 7,500 or 12,500 is blocked, while 10,000 passes. When the
+task has `auto` with the **same `source`** before and after, it is the same task:
+skip the name comparison. Everything else stays as strict as today, including a
+step task that turns into something else. Checks: 8,000 → 1, 7,500, 12,500 and
+30,000 pass with logged steps; the same id without `auto`, or with another
+source, is compared by name as before.
+
 ## 6. Gates
 
 1. New `test-break-rule.mjs` in all five: the 19 cases, and
@@ -142,7 +153,7 @@ block the rule names must give a readable error at Check, not a crash.
 
 ## 7. Order of deployment
 
-1. John merges Coach #55, then starts this.
+1. The live test of Phase 4b is done. Then John merges this brief and starts the session.
 2. Chat reviews. John merges **Henna → Joonatan → Ville → Juha → Coach**. Nothing
    changes for anyone yet, because no programme has the rule.
 3. Chat prepares John's new programme version with the rule (forward-only by date),
