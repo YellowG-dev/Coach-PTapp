@@ -165,5 +165,25 @@ console.log("\n--- Step 9 polish: every fixture row (all live versions) validate
   }
 }
 
+console.log("\n--- A step target is free to change once steps are logged (1 Jan 2027) ---");
+{
+  const steps = (n) => `Walk ${n.toLocaleString("en-US")} steps`;
+  const prog = (...tasks) => ({ blocks: {}, daily: [{ key: "check", tasks }] });
+  const task = (n, source = "steps") => ({ id: "walk", name: steps(n), ...(source ? { auto: { source, min: n } } : {}) });
+  const edit = (a, b) => validateProgramEdit(prog(...[].concat(a)), prog(...[].concat(b)), ["walk"]);
+  for (const n of [1, 7500, 12500, 30000]) {
+    const r = edit(task(8000), task(n));
+    check(`8,000 -> ${n}: passes, and the change is still listed`, [r.ok, codes(r)], [true, ["info:renamed:walk"]]);
+  }
+  const blocked = (r) => r.blocking.map((f) => f.code);
+  check("the same id without auto is compared by name", blocked(edit(task(8000), task(12500, null))), ["reuse-logged"]);
+  check("auto added to a task that had none is compared by name", blocked(edit(task(8000, null), task(12500))), ["reuse-logged"]);
+  check("neither has auto: compared by name", blocked(edit(task(8000, null), task(12500, null))), ["reuse-logged"]);
+  check("another source is compared by name", blocked(edit(task(8000), task(12500, "other"))), ["reuse-logged"]);
+  check("a step task that turns into something else is blocked", blocked(edit(task(8000), { id: "walk", name: "Morning stretch" })), ["reuse-logged"]);
+  check("two declarations with different targets are blocked as before", blocked(edit(task(8000), [task(8000), task(12500)])), ["duplicate-id"]);
+  check("one of two declarations without auto: compared by name", edit([task(8000), { id: "walk", name: steps(8000) }], task(12500)).ok, false);
+}
+
 console.log(`\n${failures === 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED"}`);
 process.exit(failures === 0 ? 0 : 1);

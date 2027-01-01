@@ -426,7 +426,7 @@ export function DayCardView({ day, scored, names, detail, selected }) {
         )}
         {!d.skip && d.rows.length > 0 && <ExerciseTable rows={d.rows} />}
 
-        {(d.ticked.length > 0 || d.notDone.length > 0 || d.clearedSlots.length > 0) && (
+        {(d.ticked.length > 0 || d.notDone.length > 0 || d.onBreak.length > 0 || d.clearedSlots.length > 0) && (
           <div className="flex gap-x-6 gap-y-1 flex-wrap pt-3 text-[13px]">
             {d.ticked.length > 0 && (
               <span style={{ color: T.textSecondary }}>
@@ -436,6 +436,11 @@ export function DayCardView({ day, scored, names, detail, selected }) {
             {d.notDone.length > 0 && (
               <span style={{ color: T.textSecondary }}>
                 Not done: <span style={{ color: T.warn }}>{d.notDone.join(", ")}</span>
+              </span>
+            )}
+            {d.onBreak.length > 0 && (
+              <span style={{ color: T.textSecondary }}>
+                On a break: <span style={{ color: T.textPrimary }}>{d.onBreak.join(", ")}</span>
               </span>
             )}
             {d.clearedSlots.length > 0 && <span style={{ color: T.textSecondary }}>{d.clearedSlots.join(" · ")}</span>}

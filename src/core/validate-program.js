@@ -56,6 +56,7 @@ export function collectProgramIds(program) {
         id: node.id,
         name: typeof node.name === "string" ? node.name : null,
         movement: typeof node.movement === "string" ? node.movement : null,
+        source: node.auto && typeof node.auto.source === "string" ? node.auto.source : null,
       };
       const prior = found.get(node.id);
       if (prior) prior.duplicates.push(entry);
@@ -118,6 +119,17 @@ export function nameSimilarity(a, b) {
 }
 
 /**
+ * The same self-ticking task before and after: every declaration of the id, on
+ * both sides, ticks from the same source. Its target ("8,000 steps") is part of
+ * its name, so comparing names would block a coach from changing it once steps
+ * are logged (decided 1 Jan 2027).
+ */
+function sameAutoTask(was, now) {
+  const all = [was, ...was.duplicates, now, ...now.duplicates];
+  return Boolean(was.source) && all.every((e) => e.source === was.source);
+}
+
+/**
  * Validate a proposed program against the current one and logged history.
  *
  * @param {object} current   the program in force now
@@ -174,7 +186,7 @@ export function validateProgramEdit(current, next, logged) {
       detail = `movement ${was.movement} → ${entry.movement}`;
     } else if (was.name && entry.name && was.name !== entry.name) {
       const similarity = nameSimilarity(was.name, entry.name);
-      changed = similarity < SIMILARITY_BLOCK_THRESHOLD;
+      changed = similarity < SIMILARITY_BLOCK_THRESHOLD && !sameAutoTask(was, entry);
       detail = `"${was.name}" → "${entry.name}" (name similarity ${similarity.toFixed(2)}, no movement reference to compare)`;
       if (!changed) {
         say("info", "renamed", id, `"${id}" was renamed but looks like the same movement.`, detail);

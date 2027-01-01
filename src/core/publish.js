@@ -129,6 +129,27 @@ export function checkStructure(definition) {
   return { ok: problems.length === 0, problems };
 }
 
+/* ------------------------------- Break rule ------------------------------- */
+
+/**
+ * Blocks the break rule names that can no longer be picked. A retired block
+ * stays in `blocks`, so the shared schema still finds it; the rule would quietly
+ * cover a session nobody can have.
+ */
+export function breakRuleProblems(definition) {
+  const r = definition && definition.breakRule;
+  if (!r || typeof r !== "object") return [];
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const notes = Object.values(r.notes && typeof r.notes === "object" ? r.notes : {});
+  const named = new Set([...list(r.breakBlocks), ...list(r.lastBlocks), ...notes.flatMap((n) => Object.keys(n || {}))]);
+  return [...named].filter((at) => {
+    const [slot, ...rest] = String(at).split("/");
+    const key = rest.join("/");
+    const exists = definition.blocks && definition.blocks[slot] && definition.blocks[slot][key];
+    return exists && !list(definition.slotOptions && definition.slotOptions[slot]).some((o) => o && o.value === key);
+  }).map((at) => `The break rule names ${at}, which is retired. Restore the block, or have the rule changed first.`);
+}
+
 /* ------------------------------ Row identity ------------------------------ */
 
 /**
@@ -208,6 +229,7 @@ export function preflight({ person, text, effectiveFrom, existingRows, logRows, 
   const schema = validateSchema(parsed.definition);
   schema.errors.forEach((e) => blocking.push(`The client app would reject this: ${e}`));
   schema.warnings.forEach((w) => warnings.push(w));
+  blocking.push(...breakRuleProblems(parsed.definition));
 
   // --- the date ------------------------------------------------------------
   if (!ISO_DATE.test(String(effectiveFrom || ""))) {
