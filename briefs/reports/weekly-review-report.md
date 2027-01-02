@@ -14,6 +14,16 @@ Pull requests: [Henna](https://github.com/YellowG-dev/Henna-PTapp/pull/30), [Joo
 **Not tested:** the real table. Every check ran against a fake server that follows the
 brief's description of it. The first real Done is the first real test of the save.
 
+## Changed after the review
+
+- An idea's title ends with a full stop in the list too, unless it already ends with
+  . ! or ?. One helper, `asSentence`, does this in both places.
+- The filled button is Read while the card is closed, and Done once it is open. Both now
+  have a border, so they stay the same size when they trade places. Each is about 1 px
+  wider or narrower than before.
+- `test-weekly-review.mjs` has a check for each. Everything was rebuilt and every gate was
+  run again. The gate lines, hashes and screenshots below are from that run.
+
 ## Changes
 
 The same in each client:
@@ -41,7 +51,7 @@ No existing test was changed.
 - **No visible difference without reviews:** in each repo the test builds `origin/main` and
   compares Today, Train, Calendar, Progress and Program, with and without a log. All are
   identical. This part stops by itself once the feature is on `main`, and prints a note.
-- **Twelve deliberate faults** were put in a copy of the code. Each failed at least one check.
+- **Sixteen deliberate faults**, four of them in the review changes, were put in a copy of the code. Each failed at least one check.
 - In Chromium at 390 px, all the new buttons inside the card and the section are at least 44 px
   high and nothing runs off the side.
 
@@ -73,7 +83,7 @@ Last line of each gate. Every gate exits 0, and every build too.
 | `test-two-devices.mjs` | 12 passed, 0 failed | 12 passed, 0 failed | 12 passed, 0 failed | 12 passed, 0 failed |
 | `test-wearable-results.mjs` | 29 passed, 0 failed | 29 passed, 0 failed | 29 passed, 0 failed | 29 passed, 0 failed |
 | `test-wearable-scope.mjs` | 10 passed, 0 failed | 10 passed, 0 failed | 10 passed, 0 failed | 10 passed, 0 failed |
-| `test-weekly-review.mjs` | 59 passed, 0 failed | 59 passed, 0 failed | 59 passed, 0 failed | 59 passed, 0 failed |
+| `test-weekly-review.mjs` | 62 passed, 0 failed | 62 passed, 0 failed | 62 passed, 0 failed | 62 passed, 0 failed |
 | `verify-otp.mjs` | 9 passed, 0 failed | 9 passed, 0 failed | 9 passed, 0 failed | 9 passed, 0 failed |
 | `verify-program-delivery.mjs` | 95 passed, 0 failed | 95 passed, 0 failed | 95 passed, 0 failed | 95 passed, 0 failed |
 | `verify-start.mjs` | 5 passed, 0 failed | 5 passed, 0 failed | 5 passed, 0 failed | 5 passed, 0 failed |
@@ -88,15 +98,15 @@ SHA-256, the same in the four clients.
 
 | File | Hash |
 |---|---|
-| `src/app.jsx` | `41ca09f76142c3f9b47291ce283b303691d8070fac624ecfbb2e5a4737e50d33` |
+| `src/app.jsx` | `c3d665aea9551ad9e6393e8f9a7f3b4752fcf8a40fe5a09c095f70824b7adf8c` |
 | `src/core/wearables.js` | `e1d2c06466185e5ce955393fe419e7d68f3405f8e0f89d14a709a0aea86cccd3` |
 | `src/core/weekly-review.js` | `04532ffef8f12ee207b16f04740d2c5a643b262eadb8f84de2aa2a0a9b9cddcc` |
-| `test-weekly-review.mjs` | `9a643e443de8c839e54e36d1c624cbb219977ba94054b08f9849112f4417b562` |
+| `test-weekly-review.mjs` | `a81c6a7ba26a418def74aaf49b66fe9a9483fdd75711960c4ef3979247c29d61` |
 | `CLAUDE.md` | `39687390d02200dbb87ee33810e2f570912972ad478f07c20d6853b166e9bf5f` |
 
 ## Open
 
-**Behaviour the brief left open**
+**Decided in the review: all stay as built**
 
 1. **Done waits for consent C1**, like every other write to the cloud. If the app could not
    read the consents, Done writes nothing and shows the "Could not save" message.
